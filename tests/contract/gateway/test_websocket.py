@@ -1366,3 +1366,247 @@ async def test_persistent_billing_cleanup_failure_uses_specific_audit_code(
     assert audit.failed is not None
     assert audit.failed.error_code == "billing_cleanup_failed"
     assert audit.failed.metadata["billing_recovery_pending"] == "true"
+
+
+@pytest.mark.asyncio
+async def test_responses_uses_dedicated_upstream_and_pins_public_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+
+    import ai_gateway.gateway.websocket as gateway_module
+    from ai_gateway.transport.websocket import RelayAbort
+
+    async def authenticated(*_: Any, **__: Any) -> ApiKeyPrincipal:
+        return ApiKeyPrincipal(1, 7, ApiKeyScope.ALL)
+
+    async def resolved(*_: Any, **__: Any) -> ResolvedModel:
+        return ResolvedModel(2, "friendly-alias", "canonical-model")
+
+    first = orjson.dumps(
+        {"type": "response.create", "model": "friendly-alias", "input": "hi"}
+    ).decode()
+    websocket = FakeGatewayWebSocket(model="ignored-query-model")
+    websocket.frames = [first]
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "websocket.receive", "text": first}
+
+    websocket.receive = receive  # type: ignore[method-assign]
+    selected = replace(
+        _route("wss://provider.example/realtime", _settings()),
+        responses_websocket_url="wss://provider.example/v1/responses",
+    )
+    route_router = FakeRouter(selected)
+
+    async def relay(_: Any, route: RouteCandidate, initial: Any, **kwargs: Any) -> RelayResult:
+        assert route.websocket_url == "wss://provider.example/v1/responses"
+        assert initial == first
+        await kwargs["observe_frame"]("client", first)
+        followup = '{"type":"response.create","previous_response_id":"resp_1","stream_id":"s2"}'
+        await kwargs["observe_frame"]("client", followup)
+        with pytest.raises(RelayAbort, match="model_mismatch"):
+            await kwargs["observe_frame"](
+                "client", '{"type":"response.create","model":"different-model"}'
+            )
+        return RelayResult(health_outcome=RelayHealthOutcome.SUCCESS)
+
+    monkeypatch.setattr(gateway_module, "authenticate_api_key", authenticated)
+    monkeypatch.setattr(gateway_module.CatalogRepository, "resolve_model", resolved)
+    monkeypatch.setattr(gateway_module, "relay_websocket", relay)
+    audit = FakeAudit()
+    service = WebSocketGatewayService(
+        session=FakeSession(),  # type: ignore[arg-type]
+        settings=_settings(),
+        billing_service=FakeBilling(),  # type: ignore[arg-type]
+        audit_service=audit,  # type: ignore[arg-type]
+        router_factory=lambda _: route_router,  # type: ignore[arg-type]
+    )
+    await service.handle(websocket, Protocol.OPENAI, responses=True)  # type: ignore[arg-type]
+    assert route_router.selection is not None
+    assert route_router.selection["require_responses_websocket"] is True
+    assert route_router.selection["require_websocket"] is False
+    assert audit.completed is not None
+    assert audit.started is not None
+    assert audit.started.requested_model == "friendly-alias"
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        '{"type":"session.update","session":{"model":"m"}}',
+        '{"type":"response.create"}',
+        "[]",
+        "invalid-json",
+    ],
+)
+@pytest.mark.asyncio
+async def test_responses_rejects_invalid_initial_frame_before_catalog(frame: str) -> None:
+    from ai_gateway.gateway.websocket import _GatewayClose, _initial_request_and_model
+
+    websocket = FakeGatewayWebSocket()
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "websocket.receive", "text": frame}
+
+    websocket.receive = receive  # type: ignore[method-assign]
+    with pytest.raises(_GatewayClose):
+        await _initial_request_and_model(websocket, Protocol.OPENAI, responses=True)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_responses_real_upstream_preserves_lanes_cache_options_and_context() -> None:
+    settings = _settings()
+    received: list[Any] = []
+    options = {"ttl": "12h"}
+
+    async def upstream(connection: ServerConnection) -> None:
+        assert connection.request.headers["authorization"] == "Bearer provider-secret"
+        for _ in range(2):
+            received.append(orjson.loads(await connection.recv()))
+        await connection.send(
+            '{"type":"response.completed","stream_id":"s2","response":{"id":"resp_2"}}'
+        )
+        await connection.close(1000)
+
+    async with serve(upstream, "127.0.0.1", 0) as server:
+        port = cast(Any, server).sockets[0].getsockname()[1]
+        client = FakeClientWebSocket(
+            [
+                {
+                    "type": "websocket.receive",
+                    "text": orjson.dumps(
+                        {
+                            "type": "response.create",
+                            "stream_id": "s2",
+                            "previous_response_id": "resp_1",
+                            "input": [],
+                        }
+                    ).decode(),
+                }
+            ],
+            {},
+        )
+        initial = orjson.dumps(
+            {
+                "type": "response.create",
+                "model": "public-model",
+                "stream_id": "s1",
+                "prompt_cache_options": options,
+                "input": [],
+            }
+        ).decode()
+        result = await relay_websocket(
+            client,
+            _route(f"ws://127.0.0.1:{port}/v1/responses", settings),
+            initial,
+            settings=settings,
+            responses=True,
+        )
+    assert received[0]["model"] == received[1]["model"] == "native-realtime-model"
+    assert received[0]["prompt_cache_options"] == options
+    assert received[1]["previous_response_id"] == "resp_1"
+    assert [item["stream_id"] for item in received] == ["s1", "s2"]
+    assert orjson.loads(client.sent[0])["stream_id"] == "s2"
+    assert result.health_outcome is RelayHealthOutcome.SUCCESS
+
+
+def test_responses_websocket_route_coexists_with_http_post() -> None:
+    from fastapi.testclient import TestClient
+
+    from ai_gateway.gateway.websocket import get_websocket_gateway_service
+    from ai_gateway.main import create_app
+
+    class Service:
+        async def handle(
+            self, websocket: Any, protocol: Protocol, *, responses: bool = False
+        ) -> None:
+            assert responses and protocol is Protocol.OPENAI
+            await websocket.accept()
+            await websocket.send_json({"transport": "responses-websocket"})
+            await websocket.close()
+
+    app = create_app(_settings())
+    app.dependency_overrides[get_websocket_gateway_service] = Service
+    client = TestClient(app)
+    with client.websocket_connect("/v1/responses") as websocket:
+        assert websocket.receive_json() == {"transport": "responses-websocket"}
+    assert "post" in app.openapi()["paths"]["/v1/responses"]
+
+
+@pytest.mark.asyncio
+async def test_responses_continuation_never_contacts_fallback_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+
+    import ai_gateway.gateway.websocket as gateway_module
+
+    class Affinity:
+        binds: list[Any] = []
+
+        async def resolve(self, *_: Any) -> int:
+            return 99
+
+        async def bind(self, *args: Any) -> None:
+            self.binds.append(args)
+
+    async def authenticated(*_: Any, **__: Any) -> ApiKeyPrincipal:
+        return ApiKeyPrincipal(1, 7, ApiKeyScope.ALL)
+
+    async def resolved(*_: Any, **__: Any) -> ResolvedModel:
+        return ResolvedModel(2, "friendly-alias", "canonical-model")
+
+    async def unexpected(*_: Any, **__: Any) -> None:
+        pytest.fail("continuation contacted fallback provider")
+
+    websocket = FakeGatewayWebSocket()
+    websocket.headers = Headers({"authorization": "Bearer key", "session-id": "same-session"})
+
+    async def receive() -> dict[str, Any]:
+        return {
+            "type": "websocket.receive",
+            "text": (
+                '{"type":"response.create","model":"friendly-alias",'
+                '"previous_response_id":"old-response"}'
+            ),
+        }
+
+    websocket.receive = receive  # type: ignore[method-assign]
+    route_router = FakeRouter(
+        replace(
+            _route("wss://provider.example/realtime", _settings()),
+            responses_websocket_url="wss://provider.example/v1/responses",
+            runtime_state=RouteRuntimeState.HALF_OPEN,
+        )
+    )
+    monkeypatch.setattr(gateway_module, "authenticate_api_key", authenticated)
+    monkeypatch.setattr(gateway_module.CatalogRepository, "resolve_model", resolved)
+    monkeypatch.setattr(gateway_module, "relay_websocket", unexpected)
+    affinity = Affinity()
+    billing = FakeBilling()
+    service = WebSocketGatewayService(
+        session=FakeSession(),
+        settings=_settings(),
+        billing_service=billing,
+        audit_service=FakeAudit(),
+        router_factory=lambda _: route_router,
+        affinity_store=affinity,
+    )  # type: ignore[arg-type]
+    await service.handle(websocket, Protocol.OPENAI, responses=True)  # type: ignore[arg-type]
+    assert websocket.close_calls == [(4400, '{"code":"continuation_provider_unavailable"}')]
+    assert affinity.binds == []
+    assert billing.reserve_calls == 0
+    assert route_router.releases == [1]
+
+
+def test_responses_model_inheritance_does_not_change_realtime_create() -> None:
+    frame = '{"type":"response.create","response":{"modalities":["text"]}}'
+    assert rewrite_initial_request(frame, Protocol.OPENAI, "upstream") == frame
+    responses = '{"type":"response.create","input":[]}'
+    assert (
+        orjson.loads(
+            rewrite_initial_request(responses, Protocol.OPENAI, "upstream", responses=True)
+        )["model"]
+        == "upstream"
+    )

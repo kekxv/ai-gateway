@@ -1,10 +1,11 @@
 from datetime import UTC, datetime
+from hashlib import sha256
 from typing import NoReturn
 
 import pyotp
 from fastapi import HTTPException, status
 from jwt import InvalidTokenError
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,7 +21,7 @@ from ai_gateway.core.security import (
     token_issued_at,
     verify_password,
 )
-from ai_gateway.db.models import Account, RegistrationLock, User
+from ai_gateway.db.models import Account, RefreshTokenUse, RegistrationLock, User
 
 _DUMMY_PASSWORD_HASH = (
     "$argon2id$v=19$m=65536,t=3,p=4$Mzg0czBoazgzYm9Ba0lsTg$"
@@ -313,7 +314,27 @@ async def refresh_access_token(
                 authenticate=True,
             )
 
-    user.tokens_invalidated_before = datetime.now(UTC).replace(tzinfo=None)
+    # Identify the signed token, independent of equivalent base64url encodings.
+    token_hash = sha256(f"{user.id}:{claims['jti']}".encode()).digest()
+    # A locking read sees tokens consumed after an earlier transaction snapshot.
+    used = await session.scalar(
+        select(RefreshTokenUse).where(RefreshTokenUse.token_hash == token_hash).with_for_update()
+    )
+    if used is not None:
+        raise_auth_error(
+            status.HTTP_401_UNAUTHORIZED,
+            "invalid_token",
+            "Invalid or expired token",
+            authenticate=True,
+        )
+    expires_at = datetime.fromtimestamp(int(claims["exp"]), tz=UTC).replace(tzinfo=None)
+    await session.execute(
+        delete(RefreshTokenUse).where(
+            RefreshTokenUse.user_id == user.id,
+            RefreshTokenUse.expires_at <= datetime.now(UTC).replace(tzinfo=None),
+        )
+    )
+    session.add(RefreshTokenUse(token_hash=token_hash, user_id=user.id, expires_at=expires_at))
     await session.commit()
 
     return (

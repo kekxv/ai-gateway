@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -8,12 +9,14 @@ import pyotp
 import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from freezegun import freeze_time
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ai_gateway.auth.dependencies import admin_user, current_user
+from ai_gateway.auth.service import refresh_access_token
 from ai_gateway.core.config import Settings, get_settings
 from ai_gateway.core.security import (
     decrypt_secret,
@@ -22,7 +25,7 @@ from ai_gateway.core.security import (
     issue_access_token,
     issue_refresh_token,
 )
-from ai_gateway.db.models import User
+from ai_gateway.db.models import RefreshTokenUse, User
 from ai_gateway.db.session import get_session
 from ai_gateway.main import create_app
 
@@ -318,6 +321,182 @@ async def test_access_token_cannot_be_used_to_refresh(
 
     assert response.status_code == 401
     assert error_code(response.json()) == "invalid_token_type"
+
+
+async def test_devices_can_login_and_refresh_without_revoking_each_other(
+    client: AsyncClient,
+    session: AsyncSession,
+) -> None:
+    await create_user(session)
+    credentials = {"email": "user@example.com", "password": "correct horse battery staple"}
+    with freeze_time("2026-07-28 12:00:00.100000"):
+        first = await client.post("/auth/login", json=credentials)
+    with freeze_time("2026-07-28 12:00:00.200000"):
+        second = await client.post("/auth/login", json=credentials)
+    assert first.status_code == second.status_code == 200
+    tokens = [first.json(), second.json()]
+    original_access = [token["access_token"] for token in tokens]
+
+    for turn, device in enumerate((0, 1, 0, 1), start=1):
+        with freeze_time(f"2026-07-28 12:00:0{turn}.900000"):
+            for access in original_access:
+                protected = await client.get(
+                    "/_test/protected", headers={"Authorization": f"Bearer {access}"}
+                )
+                assert protected.status_code == 200
+            old_refresh = tokens[device]["refresh_token"]
+            refreshed = await client.post("/auth/refresh", json={"refresh_token": old_refresh})
+            assert refreshed.status_code == 200
+            tokens[device] = refreshed.json()
+            replay = await client.post("/auth/refresh", json={"refresh_token": old_refresh})
+            assert replay.status_code == 401
+        session.expunge_all()
+
+
+async def test_password_change_revokes_all_devices_after_independent_refresh(
+    client: AsyncClient,
+    session: AsyncSession,
+) -> None:
+    await create_user(session)
+    credentials = {"email": "user@example.com", "password": "correct horse battery staple"}
+    with freeze_time("2026-07-28 12:00:00.100000"):
+        first = await client.post("/auth/login", json=credentials)
+        second = await client.post("/auth/login", json=credentials)
+    with freeze_time("2026-07-28 12:00:00.200000"):
+        refreshed = await client.post(
+            "/auth/refresh", json={"refresh_token": first.json()["refresh_token"]}
+        )
+    assert refreshed.status_code == 200
+    with freeze_time("2026-07-28 12:00:00.300000"):
+        changed = await client.post(
+            "/auth/password",
+            headers={"Authorization": f"Bearer {refreshed.json()['access_token']}"},
+            json={
+                "current_password": credentials["password"],
+                "new_password": "another correct horse battery staple",
+            },
+        )
+    assert changed.status_code == 204
+    session.expunge_all()
+    with freeze_time("2026-07-28 12:00:00.400000"):
+        for tokens in (refreshed.json(), second.json()):
+            protected = await client.get(
+                "/_test/protected",
+                headers={"Authorization": f"Bearer {tokens['access_token']}"},
+            )
+            response = await client.post(
+                "/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
+            )
+            assert protected.status_code == response.status_code == 401
+
+
+async def test_alternate_signature_encoding_cannot_replay_consumed_refresh_token(
+    client: AsyncClient,
+    session: AsyncSession,
+) -> None:
+    await create_user(session)
+    login = await client.post(
+        "/auth/login",
+        json={"email": "user@example.com", "password": "correct horse battery staple"},
+    )
+    token = login.json()["refresh_token"]
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    # HS256 has two unused bits in the final base64url character.
+    alternate = token[:-1] + alphabet[alphabet.index(token[-1]) ^ 1]
+    response = await client.post("/auth/refresh", json={"refresh_token": token})
+    replay = await client.post("/auth/refresh", json={"refresh_token": alternate})
+    assert response.status_code == 200
+    assert replay.status_code == 401
+    assert error_code(replay.json()) == "invalid_token"
+
+
+async def test_refresh_removes_only_expired_consumed_tokens_for_current_user(
+    client: AsyncClient,
+    session: AsyncSession,
+) -> None:
+    user = await create_user(session)
+    other = await create_user(session, email="other-device@example.com")
+    now = datetime.now(UTC).replace(tzinfo=None)
+    session.add_all(
+        [
+            RefreshTokenUse(
+                token_hash=b"a" * 32, user_id=user.id, expires_at=now - timedelta(days=1)
+            ),
+            RefreshTokenUse(
+                token_hash=b"b" * 32, user_id=user.id, expires_at=now + timedelta(days=1)
+            ),
+            RefreshTokenUse(
+                token_hash=b"c" * 32, user_id=other.id, expires_at=now - timedelta(days=1)
+            ),
+        ]
+    )
+    await session.commit()
+    login = await client.post(
+        "/auth/login",
+        json={"email": "user@example.com", "password": "correct horse battery staple"},
+    )
+    refreshed = await client.post(
+        "/auth/refresh", json={"refresh_token": login.json()["refresh_token"]}
+    )
+    assert refreshed.status_code == 200
+    hashes = set(await session.scalars(select(RefreshTokenUse.token_hash)))
+    assert b"a" * 32 not in hashes
+    assert {b"b" * 32, b"c" * 32} <= hashes
+    assert len(hashes) == 3
+
+
+@pytest.mark.parametrize("preload", [False, True])
+async def test_concurrent_replay_of_one_refresh_token_succeeds_once(
+    test_engine: AsyncEngine,
+    auth_settings: Settings,
+    preload: bool,
+) -> None:
+    user_id: int
+    async with AsyncSession(test_engine, expire_on_commit=False) as setup:
+        user = User(
+            email="parallel-refresh@example.com",
+            password_hash=hash_password("parallel-refresh-password"),
+        )
+        setup.add(user)
+        await setup.commit()
+        user_id = user.id
+    refresh_token = issue_refresh_token(user_id=user_id, settings=auth_settings)
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    ready = asyncio.Event()
+    arrivals = 0
+
+    async def refresh_once() -> tuple[str, str] | int:
+        nonlocal arrivals
+        async with sessions() as current:
+            if preload:
+                await current.get(User, user_id)
+                arrivals += 1
+                if arrivals == 2:
+                    ready.set()
+                await asyncio.wait_for(ready.wait(), timeout=5)
+            try:
+                return await refresh_access_token(
+                    session=current,
+                    refresh_token=refresh_token,
+                    settings=auth_settings,
+                )
+            except HTTPException as error:
+                return error.status_code
+
+    try:
+        results = await asyncio.gather(refresh_once(), refresh_once())
+        assert sum(isinstance(result, tuple) for result in results) == 1
+        assert results.count(401) == 1
+        async with sessions() as verify:
+            used_count = await verify.scalar(
+                select(RefreshTokenUse.token_hash).where(RefreshTokenUse.user_id == user_id)
+            )
+            assert used_count is not None
+    finally:
+        async with sessions() as cleanup:
+            await cleanup.execute(delete(RefreshTokenUse).where(RefreshTokenUse.user_id == user_id))
+            await cleanup.execute(delete(User).where(User.id == user_id))
+            await cleanup.commit()
 
 
 async def test_initial_totp_setup_uses_pending_secret_until_confirmed(

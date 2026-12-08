@@ -66,9 +66,11 @@ describe('登录页面', () => {
     const { wrapper } = await mountLogin()
 
     expect(wrapper.get('h1').text()).toBe('账户登录')
-    expect(wrapper.text()).toContain('邮箱')
-    expect(wrapper.text()).not.toContain('管理员邮箱')
+    expect(wrapper.text()).toContain('账号')
     expect(wrapper.get('a[href="/register"]').text()).toContain('注册')
+    expect(wrapper.findAll('input')).toHaveLength(3)
+    expect(wrapper.get('[data-test="totp-code"]').attributes('required')).toBeUndefined()
+    expect(wrapper.text()).toContain('可选')
   })
 
   it('普通用户登录后进入控制台首页', async () => {
@@ -94,7 +96,7 @@ describe('登录页面', () => {
     })
   })
 
-  it('仅在服务端要求双重验证后显示验证码输入框', async () => {
+  it('服务端要求双重验证后聚焦已经显示的验证码输入框', async () => {
     const requests: unknown[] = []
     const totpFocusDisabledStates: boolean[] = []
     vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (
@@ -114,7 +116,7 @@ describe('登录页面', () => {
     )
     const { wrapper } = await mountLogin()
 
-    expect(wrapper.find('[data-test="totp-code"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="totp-code"]').exists()).toBe(true)
     await wrapper.get('[data-test="email"]').setValue('admin@example.com')
     await wrapper.get('[data-test="password"]').setValue('secret-pass')
     await wrapper.get('form').trigger('submit')
@@ -123,10 +125,32 @@ describe('登录页面', () => {
     expect(requests).toEqual([{ email: 'admin@example.com', password: 'secret-pass' }])
     expect(wrapper.find('[data-test="totp-code"]').exists()).toBe(true)
     expect(totpFocusDisabledStates).toEqual([false])
+    expect(wrapper.get('[data-test="email"]').attributes('disabled')).toBeUndefined()
     expect(document.activeElement).toBe(wrapper.get('[data-test="totp-code"]').element)
     expect((wrapper.get('[data-test="password"]').element as HTMLInputElement).value).toBe(
       'secret-pass',
     )
+  })
+
+  it('首次提交发送已填写的验证码', async () => {
+    const requests: unknown[] = []
+    server.use(
+      http.post('/auth/login', async ({ request }) => {
+        requests.push(await request.json())
+        return HttpResponse.json({ access_token: 'access', refresh_token: 'refresh', token_type: 'bearer' })
+      }),
+      http.get('/auth/me', () => HttpResponse.json(adminUser)),
+    )
+    const { router, wrapper } = await mountLogin()
+    await wrapper.get('[data-test="email"]').setValue(adminUser.email)
+    await wrapper.get('[data-test="password"]').setValue('secret-pass')
+    await wrapper.get('[data-test="totp-code"]').setValue('123456')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await vi.waitFor(() => {
+      expect(router.currentRoute.value.name).toBe('dashboard')
+    })
+    expect(requests).toEqual([{ email: adminUser.email, password: 'secret-pass', totp_code: '123456' }])
   })
 
   it('第二阶段提交全部凭据，成功后清空敏感字段并返回目标页面', async () => {

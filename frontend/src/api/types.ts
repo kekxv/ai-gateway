@@ -146,6 +146,8 @@ export interface DashboardSummary {
   prompt_tokens_24h: number
   completion_tokens_24h: number
   cache_read_tokens_24h: number
+  cache_write_tokens_30m_24h?: number
+  cache_write_tokens_12h_24h?: number
   cache_write_tokens_24h: number
   total_tokens_24h: number
   cost_24h: string
@@ -172,6 +174,8 @@ export interface UserDashboardSummary {
   prompt_tokens_24h: number
   completion_tokens_24h: number
   cache_read_tokens_24h: number
+  cache_write_tokens_30m_24h?: number
+  cache_write_tokens_12h_24h?: number
   cache_write_tokens_24h: number
   total_tokens_24h: number
   cost_24h: string
@@ -189,6 +193,8 @@ export interface BillingStatisticsTotals {
   prompt_tokens: number
   completion_tokens: number
   cache_read_tokens: number
+  cache_write_tokens_30m?: number
+  cache_write_tokens_12h?: number
   cache_write_tokens: number
   user_cost: string
   average_latency_ms: number | null
@@ -263,6 +269,7 @@ export interface ProviderProtocolInput {
   id?: number | null
   protocol: Protocol
   base_url: string
+  responses_websocket_url?: string | null
   websocket_url?: string | null
   extra_headers?: JsonObject | null
   supports_responses?: boolean
@@ -412,6 +419,7 @@ export interface ProviderProtocolResponse {
   id: number
   protocol: Protocol
   base_url: string
+  responses_websocket_url?: string | null
   websocket_url: string | null
   has_extra_headers: boolean
   supports_responses: boolean
@@ -511,6 +519,8 @@ export interface ModelPriceTierInput {
   input_price_per_million: string
   output_price_per_million: string
   cache_read_price_per_million: string
+  cache_write_30m_price_per_million?: string | null
+  cache_write_12h_price_per_million?: string | null
   cache_write_price_per_million: string
 }
 
@@ -526,6 +536,8 @@ export interface ModelTimePriceRuleInput {
   input_price_per_million: string
   output_price_per_million: string
   cache_read_price_per_million: string
+  cache_write_30m_price_per_million?: string | null
+  cache_write_12h_price_per_million?: string | null
   cache_write_price_per_million: string
 }
 
@@ -542,6 +554,10 @@ export interface PublicModelPriceTierResponse {
   cache_read_price_per_million_min: string
   cache_read_price_per_million_max: string
   cache_write_price_per_million_min: string
+  cache_write_30m_price_per_million_min?: string
+  cache_write_30m_price_per_million_max?: string
+  cache_write_12h_price_per_million_min?: string
+  cache_write_12h_price_per_million_max?: string
   cache_write_price_per_million_max: string
 }
 
@@ -556,6 +572,8 @@ export interface ModelCreate {
   input_price_per_million?: string
   output_price_per_million?: string
   cache_read_price_per_million?: string
+  cache_write_30m_price_per_million?: string | null
+  cache_write_12h_price_per_million?: string | null
   cache_write_price_per_million?: string
   price_multiplier?: number
   enabled?: boolean
@@ -576,6 +594,8 @@ export interface ModelUpdate {
   input_price_per_million?: string | null
   output_price_per_million?: string | null
   cache_read_price_per_million?: string | null
+  cache_write_30m_price_per_million?: string | null
+  cache_write_12h_price_per_million?: string | null
   cache_write_price_per_million?: string | null
   price_multiplier?: number | null
   enabled?: boolean | null
@@ -603,6 +623,8 @@ export interface ModelResponse {
   input_price_per_million: string
   output_price_per_million: string
   cache_read_price_per_million: string
+  cache_write_30m_price_per_million?: string | null
+  cache_write_12h_price_per_million?: string | null
   cache_write_price_per_million: string
   price_multiplier: number | string
   enabled: boolean
@@ -747,11 +769,14 @@ export interface RequestLogSummary {
   outbound_protocol: Protocol | null
   transport: string
   stream: boolean
+  session_affinity_status: string | null
   status: RequestStatus
   http_status: number | null
   prompt_tokens: number
   completion_tokens: number
   cache_read_tokens: number
+  cache_write_tokens_30m?: number
+  cache_write_tokens_12h?: number
   cache_write_tokens: number
   usage_source: UsageSource | null
   cost: string

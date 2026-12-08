@@ -12,6 +12,10 @@ from sqlalchemy.orm import selectinload
 from ai_gateway.admin.audit import log_multiplier_change
 from ai_gateway.auth.dependencies import admin_user, current_user
 from ai_gateway.auth.service import raise_auth_error
+from ai_gateway.billing.pricing import (
+    CACHE_WRITE_12H_INPUT_MULTIPLIER,
+    CACHE_WRITE_30M_INPUT_MULTIPLIER,
+)
 from ai_gateway.catalog.schemas import (
     ModelAliasInput,
     ModelAliasResponse,
@@ -74,6 +78,8 @@ async def create_model(payload: ModelCreate, session: Session, _: AdminUser) -> 
         output_price_per_million=payload.output_price_per_million,
         cache_read_price_per_million=payload.cache_read_price_per_million,
         cache_write_price_per_million=payload.cache_write_price_per_million,
+        cache_write_30m_price_per_million=payload.cache_write_30m_price_per_million,
+        cache_write_12h_price_per_million=payload.cache_write_12h_price_per_million,
         enabled=payload.enabled,
         routing_strategy=payload.routing_strategy,
         price_multiplier=payload.price_multiplier,
@@ -193,6 +199,10 @@ async def update_model(
         model.cache_read_price_per_million = payload.cache_read_price_per_million
     if payload.cache_write_price_per_million is not None:
         model.cache_write_price_per_million = payload.cache_write_price_per_million
+    if "cache_write_30m_price_per_million" in payload.model_fields_set:
+        model.cache_write_30m_price_per_million = payload.cache_write_30m_price_per_million
+    if "cache_write_12h_price_per_million" in payload.model_fields_set:
+        model.cache_write_12h_price_per_million = payload.cache_write_12h_price_per_million
     if payload.enabled is not None:
         model.enabled = payload.enabled
     if payload.routing_strategy is not None:
@@ -267,6 +277,7 @@ async def create_model_route(
         upstream_model=payload.upstream_model,
         weight=payload.weight,
         enabled=payload.enabled,
+        manually_disabled=not payload.enabled,
         source=RouteSource.MANUAL,
     )
     session.add(route)
@@ -343,6 +354,7 @@ async def update_model_route(
         route.weight = payload.weight
     if payload.enabled is not None:
         route.enabled = payload.enabled
+        route.manually_disabled = not payload.enabled
     try:
         await session.flush()
         response = _route_response(route)
@@ -456,6 +468,8 @@ def _model_response(model: Model, *, enabled_aliases_only: bool = False) -> Mode
         output_price_per_million=model.output_price_per_million,
         cache_read_price_per_million=model.cache_read_price_per_million,
         cache_write_price_per_million=model.cache_write_price_per_million,
+        cache_write_30m_price_per_million=model.cache_write_30m_price_per_million,
+        cache_write_12h_price_per_million=model.cache_write_12h_price_per_million,
         enabled=model.enabled,
         aliases=[
             ModelAliasResponse(id=alias.id, alias=alias.alias, enabled=alias.enabled)
@@ -473,6 +487,8 @@ def _model_response(model: Model, *, enabled_aliases_only: bool = False) -> Mode
                 output_price_per_million=tier.output_price_per_million,
                 cache_read_price_per_million=tier.cache_read_price_per_million,
                 cache_write_price_per_million=tier.cache_write_price_per_million,
+                cache_write_30m_price_per_million=tier.cache_write_30m_price_per_million,
+                cache_write_12h_price_per_million=tier.cache_write_12h_price_per_million,
             )
             for tier in _ordered_price_tiers(model.price_tiers)
         ],
@@ -487,6 +503,8 @@ def _model_response(model: Model, *, enabled_aliases_only: bool = False) -> Mode
                 output_price_per_million=rule.output_price_per_million,
                 cache_read_price_per_million=rule.cache_read_price_per_million,
                 cache_write_price_per_million=rule.cache_write_price_per_million,
+                cache_write_30m_price_per_million=rule.cache_write_30m_price_per_million,
+                cache_write_12h_price_per_million=rule.cache_write_12h_price_per_million,
             )
             for rule in model.time_price_rules
         ],
@@ -519,6 +537,14 @@ def _user_model_response(
         output_min, output_max = price_range(tier.output_price_per_million)
         cache_read_min, cache_read_max = price_range(tier.cache_read_price_per_million)
         cache_write_min, cache_write_max = price_range(tier.cache_write_price_per_million)
+        price_30m = tier.cache_write_30m_price_per_million
+        price_12h = tier.cache_write_12h_price_per_million
+        if price_30m is None:
+            price_30m = tier.input_price_per_million * CACHE_WRITE_30M_INPUT_MULTIPLIER
+        if price_12h is None:
+            price_12h = tier.input_price_per_million * CACHE_WRITE_12H_INPUT_MULTIPLIER
+        write_30m_min, write_30m_max = price_range(price_30m)
+        write_12h_min, write_12h_max = price_range(price_12h)
         public_tiers.append(
             PublicModelPriceTierResponse(
                 max_input_tokens=getattr(tier, "max_input_tokens", None),
@@ -530,6 +556,10 @@ def _user_model_response(
                 cache_read_price_per_million_max=cache_read_max,
                 cache_write_price_per_million_min=cache_write_min,
                 cache_write_price_per_million_max=cache_write_max,
+                cache_write_30m_price_per_million_min=write_30m_min,
+                cache_write_30m_price_per_million_max=write_30m_max,
+                cache_write_12h_price_per_million_min=write_12h_min,
+                cache_write_12h_price_per_million_max=write_12h_max,
             )
         )
     return UserModelResponse(
@@ -553,6 +583,12 @@ def _user_model_response(
         cache_write_price_per_million=(
             public_tiers[0].cache_write_price_per_million_min if public_tiers else Decimal("0")
         ),
+        cache_write_30m_price_per_million=(
+            public_tiers[0].cache_write_30m_price_per_million_min if public_tiers else Decimal("0")
+        ),
+        cache_write_12h_price_per_million=(
+            public_tiers[0].cache_write_12h_price_per_million_min if public_tiers else Decimal("0")
+        ),
         price_multiplier=Decimal("1"),
         enabled=model.enabled,
         aliases=[
@@ -573,6 +609,8 @@ def _new_price_tier(payload: ModelPriceTierInput) -> ModelPriceTier:
         output_price_per_million=payload.output_price_per_million,
         cache_read_price_per_million=payload.cache_read_price_per_million,
         cache_write_price_per_million=payload.cache_write_price_per_million,
+        cache_write_30m_price_per_million=payload.cache_write_30m_price_per_million,
+        cache_write_12h_price_per_million=payload.cache_write_12h_price_per_million,
     )
 
 
@@ -586,6 +624,8 @@ def _new_time_price_rule(payload: ModelTimePriceRuleInput) -> ModelTimePriceRule
         output_price_per_million=payload.output_price_per_million,
         cache_read_price_per_million=payload.cache_read_price_per_million,
         cache_write_price_per_million=payload.cache_write_price_per_million,
+        cache_write_30m_price_per_million=payload.cache_write_30m_price_per_million,
+        cache_write_12h_price_per_million=payload.cache_write_12h_price_per_million,
     )
 
 
@@ -594,6 +634,8 @@ def _sync_legacy_prices(model: Model, tier: ModelPriceTierInput) -> None:
     model.output_price_per_million = tier.output_price_per_million
     model.cache_read_price_per_million = tier.cache_read_price_per_million
     model.cache_write_price_per_million = tier.cache_write_price_per_million
+    model.cache_write_30m_price_per_million = tier.cache_write_30m_price_per_million
+    model.cache_write_12h_price_per_million = tier.cache_write_12h_price_per_million
 
 
 def _ordered_price_tiers(tiers: list[ModelPriceTier]) -> list[ModelPriceTier]:

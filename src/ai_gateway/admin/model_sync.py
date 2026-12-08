@@ -400,10 +400,13 @@ async def _apply_discovered_models(
                 routes_by_model_id[model.id] = route
                 created_routes += 1
             elif route.source is RouteSource.DISCOVERED:
-                if route.upstream_model != upstream_name or not route.enabled:
+                if route.upstream_model != upstream_name or (
+                    not route.enabled and not route.manually_disabled
+                ):
                     updated_routes += 1
                 route.upstream_model = upstream_name
-                route.enabled = True
+                if not route.manually_disabled:
+                    route.enabled = True
 
     disabled_routes = 0
     # Only disable routes for models that were discovered but not selected

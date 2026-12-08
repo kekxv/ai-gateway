@@ -56,6 +56,8 @@ type PriceTier = {
   output: string
   cacheRead: string
   cacheWrite: string
+  cacheWrite30m: string
+  cacheWrite12h: string
 }
 
 interface PriceRange {
@@ -73,6 +75,8 @@ interface ComparisonRow {
   output: PriceRange
   cacheRead: PriceRange
   cacheWrite: PriceRange
+  cacheWrite30m: PriceRange
+  cacheWrite12h: PriceRange
   inputCostMinimum: number | null
   outputCostMinimum: number | null
   inputUserMinimum: number | null
@@ -88,6 +92,8 @@ function configuredTiers(model: ModelResponse): PriceTier[] {
       output: tier.output_price_per_million,
       cacheRead: tier.cache_read_price_per_million,
       cacheWrite: tier.cache_write_price_per_million,
+      cacheWrite30m: tier.cache_write_30m_price_per_million ?? multiplyDecimals(tier.input_price_per_million, '1.25'),
+      cacheWrite12h: tier.cache_write_12h_price_per_million ?? multiplyDecimals(tier.input_price_per_million, '2.5'),
     }))
   }
   return [{
@@ -97,6 +103,8 @@ function configuredTiers(model: ModelResponse): PriceTier[] {
     output: model.output_price_per_million,
     cacheRead: model.cache_read_price_per_million,
     cacheWrite: model.cache_write_price_per_million,
+    cacheWrite30m: model.cache_write_30m_price_per_million ?? multiplyDecimals(model.input_price_per_million, '1.25'),
+    cacheWrite12h: model.cache_write_12h_price_per_million ?? multiplyDecimals(model.input_price_per_million, '2.5'),
   }]
 }
 
@@ -199,6 +207,8 @@ const rows = computed<ComparisonRow[]>(() =>
       output: priceRange(model, providers, tier.output),
       cacheRead: priceRange(model, providers, tier.cacheRead),
       cacheWrite: priceRange(model, providers, tier.cacheWrite),
+      cacheWrite30m: priceRange(model, providers, tier.cacheWrite30m),
+      cacheWrite12h: priceRange(model, providers, tier.cacheWrite12h),
       inputCostMinimum: minimumPrice(costPrices(model, providers, tier.input)),
       outputCostMinimum: minimumPrice(costPrices(model, providers, tier.output)),
       inputUserMinimum: minimumPrice(publicPrices(model, providers, tier.input)),
@@ -423,6 +433,10 @@ function priceLabel(row: ComparisonRow | null, field: 'inputUserMinimum' | 'outp
           <ElTableColumn label="缓存写入" align="center">
             <ElTableColumn prop="cacheWrite.cost" label="成本" min-width="190" />
             <ElTableColumn prop="cacheWrite.user" label="用户价格" min-width="190" />
+            <ElTableColumn prop="cacheWrite30m.cost" label="30 分钟缓存写入成本" min-width="190" />
+            <ElTableColumn prop="cacheWrite30m.user" label="30 分钟缓存写入用户价" min-width="190" />
+            <ElTableColumn prop="cacheWrite12h.cost" label="12 小时缓存写入成本" min-width="190" />
+            <ElTableColumn prop="cacheWrite12h.user" label="12 小时缓存写入用户价" min-width="190" />
           </ElTableColumn>
         </ElTable>
       </div>

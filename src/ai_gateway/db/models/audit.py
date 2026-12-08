@@ -19,7 +19,13 @@ from sqlalchemy import (
 from sqlalchemy.dialects.mysql import LONGBLOB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from ai_gateway.core.enums import Protocol, RequestStatus, UsageSource, enum_values
+from ai_gateway.core.enums import (
+    Protocol,
+    RequestStatus,
+    SessionAffinityStatus,
+    UsageSource,
+    enum_values,
+)
 from ai_gateway.core.limits import MODEL_SELECTOR_MAX_LENGTH
 from ai_gateway.db.base import Base
 
@@ -61,6 +67,14 @@ class RequestLog(Base):
     )
     transport: Mapped[str] = mapped_column(String(32))
     stream: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    session_affinity_status: Mapped[SessionAffinityStatus | None] = mapped_column(
+        Enum(
+            SessionAffinityStatus,
+            name="session_affinity_status",
+            values_callable=enum_values,
+        ),
+        nullable=True,
+    )
     status: Mapped[RequestStatus] = mapped_column(
         Enum(RequestStatus, name="request_status", values_callable=enum_values),
         default=RequestStatus.STARTED,
@@ -75,6 +89,12 @@ class RequestLog(Base):
     )
     cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    cache_write_tokens_30m: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0")
+    )
+    cache_write_tokens_12h: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0")
+    )
     usage_source: Mapped[UsageSource | None] = mapped_column(
         Enum(UsageSource, name="usage_source", values_callable=enum_values),
         nullable=True,

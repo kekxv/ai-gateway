@@ -595,6 +595,7 @@ async def test_alias_may_be_added_after_matching_upstream_route_exists(
 
 async def test_model_alias_and_route_relations_can_be_updated(
     admin_client: AsyncClient,
+    session: AsyncSession,
 ) -> None:
     provider = await _create_provider(admin_client)
     model = await _create_model(admin_client)
@@ -625,6 +626,17 @@ async def test_model_alias_and_route_relations_can_be_updated(
     assert updated_route.json()["upstream_model"] == "native-revision"
     assert updated_route.json()["weight"] == 999
     assert updated_route.json()["enabled"] is False
+    stored_route = await session.get(ModelRoute, route.json()["id"])
+    assert stored_route is not None
+    assert stored_route.manually_disabled is True
+
+    reenabled_route = await admin_client.patch(
+        f"/admin/model-routes/{route.json()['id']}", json={"enabled": True}
+    )
+    await session.refresh(stored_route)
+    assert reenabled_route.status_code == 200
+    assert stored_route.enabled is True
+    assert stored_route.manually_disabled is False
 
 
 async def test_models_and_routes_have_list_and_detail_crud_views(

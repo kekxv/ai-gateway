@@ -56,6 +56,14 @@ class RequestStatus(StrEnum):
     CLIENT_DISCONNECTED = "client_disconnected"
 
 
+class SessionAffinityStatus(StrEnum):
+    NO_AFFINITY_KEY = "no_affinity_key"
+    LOOKUP_FAILED = "lookup_failed"
+    NO_BINDING_OR_EXPIRED = "no_binding_or_expired"
+    MATCHED = "matched"
+    BOUND_PROVIDER_UNAVAILABLE = "bound_provider_unavailable"
+
+
 class UsageSource(StrEnum):
     PROVIDER = "provider"
     ESTIMATED = "estimated"

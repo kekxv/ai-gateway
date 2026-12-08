@@ -31,6 +31,7 @@ from ai_gateway.catalog.schemas import (
     PriceMultiplier,
     ProviderBalanceConfigInput,
     ProviderCredentialObject,
+    ResponsesWebsocketUrl,
     RoutingStrategy,
     WebsocketUrl,
     _provider_multiplier_fields,
@@ -78,9 +79,18 @@ class CatalogProtocol(BaseModel):
     protocol: Protocol
     base_url: BaseUrl
     websocket_url: WebsocketUrl | None = None
+    responses_websocket_url: ResponsesWebsocketUrl | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     extra_headers: JsonObject | None = None
     supports_responses: bool = True
     enabled: bool = True
+
+    @model_validator(mode="after")
+    def validate_responses_protocol(self) -> CatalogProtocol:
+        if self.responses_websocket_url is not None and self.protocol is not Protocol.OPENAI:
+            raise ValueError("Responses WebSocket URL is only available for OpenAI protocols")
+        return self
 
 
 class CatalogProvider(BaseModel):
@@ -129,6 +139,7 @@ class CatalogRoute(BaseModel):
     upstream_model: CatalogName
     weight: int = Field(ge=1, le=10000)
     enabled: bool = True
+    manually_disabled: bool | None = None
 
 
 class CatalogModel(BaseModel):
@@ -142,6 +153,12 @@ class CatalogModel(BaseModel):
     output_price_per_million: Price = Decimal("0")
     cache_read_price_per_million: Price = Decimal("0")
     cache_write_price_per_million: Price = Decimal("0")
+    cache_write_30m_price_per_million: Price | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    cache_write_12h_price_per_million: Price | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     price_multiplier: PriceMultiplier = Decimal("1.00")
     enabled: bool = True
     routing_strategy: RoutingStrategy = "weighted_random"
@@ -300,7 +317,11 @@ async def _validate_import_bundle(session: AsyncSession, bundle: CatalogBundle) 
         try:
             validate_proxy_websocket_compatibility(
                 provider.proxy,
-                [protocol.websocket_url for protocol in provider.protocols],
+                [
+                    url
+                    for protocol in provider.protocols
+                    for url in (protocol.websocket_url, protocol.responses_websocket_url)
+                ],
             )
         except ValueError:
             _raise_catalog_import_validation(
@@ -397,6 +418,7 @@ async def _merge_catalog_bundle(
                     settings,
                 )
             protocol.websocket_url = protocol_payload.websocket_url
+            protocol.responses_websocket_url = protocol_payload.responses_websocket_url
             protocol.supports_responses = protocol_payload.supports_responses
             protocol.enabled = protocol_payload.enabled
     await session.flush()
@@ -452,6 +474,8 @@ async def _merge_catalog_bundle(
         model.output_price_per_million = model_payload.output_price_per_million
         model.cache_read_price_per_million = model_payload.cache_read_price_per_million
         model.cache_write_price_per_million = model_payload.cache_write_price_per_million
+        model.cache_write_30m_price_per_million = model_payload.cache_write_30m_price_per_million
+        model.cache_write_12h_price_per_million = model_payload.cache_write_12h_price_per_million
         model.price_multiplier = model_payload.price_multiplier
         model.enabled = model_payload.enabled
         model.routing_strategy = model_payload.routing_strategy
@@ -462,6 +486,8 @@ async def _merge_catalog_bundle(
                 output_price_per_million=tier.output_price_per_million,
                 cache_read_price_per_million=tier.cache_read_price_per_million,
                 cache_write_price_per_million=tier.cache_write_price_per_million,
+                cache_write_30m_price_per_million=tier.cache_write_30m_price_per_million,
+                cache_write_12h_price_per_million=tier.cache_write_12h_price_per_million,
             )
             for tier in model_payload.price_tiers
         ]
@@ -475,6 +501,8 @@ async def _merge_catalog_bundle(
                 output_price_per_million=rule.output_price_per_million,
                 cache_read_price_per_million=rule.cache_read_price_per_million,
                 cache_write_price_per_million=rule.cache_write_price_per_million,
+                cache_write_30m_price_per_million=rule.cache_write_30m_price_per_million,
+                cache_write_12h_price_per_million=rule.cache_write_12h_price_per_million,
             )
             for rule in model_payload.time_price_rules
         ]
@@ -484,6 +512,8 @@ async def _merge_catalog_bundle(
             model.output_price_per_million = first_tier.output_price_per_million
             model.cache_read_price_per_million = first_tier.cache_read_price_per_million
             model.cache_write_price_per_million = first_tier.cache_write_price_per_million
+            model.cache_write_30m_price_per_million = first_tier.cache_write_30m_price_per_million
+            model.cache_write_12h_price_per_million = first_tier.cache_write_12h_price_per_million
         aliases = {alias.alias: alias for alias in model.aliases}
         for alias_payload in model_payload.aliases:
             alias = aliases.get(alias_payload.alias)
@@ -514,6 +544,11 @@ async def _merge_catalog_bundle(
                     upstream_model=route_payload.upstream_model,
                     weight=route_payload.weight,
                     enabled=route_payload.enabled,
+                    manually_disabled=(
+                        route_payload.manually_disabled
+                        if route_payload.manually_disabled is not None
+                        else not route_payload.enabled
+                    ),
                     source=RouteSource.MANUAL,
                     runtime_state=RouteRuntimeState.CLOSED,
                     consecutive_failures=0,
@@ -528,6 +563,11 @@ async def _merge_catalog_bundle(
                 route.upstream_model = route_payload.upstream_model
                 route.weight = route_payload.weight
                 route.enabled = route_payload.enabled
+                route.manually_disabled = (
+                    route_payload.manually_disabled
+                    if route_payload.manually_disabled is not None
+                    else not route_payload.enabled
+                )
                 route.source = RouteSource.MANUAL
 
     return CatalogImportResult(
@@ -679,6 +719,7 @@ def _catalog_provider(
                 protocol=protocol.protocol,
                 base_url=protocol.base_url,
                 websocket_url=protocol.websocket_url,
+                responses_websocket_url=protocol.responses_websocket_url,
                 extra_headers=(
                     orjson.loads(
                         decrypt_secret(protocol.extra_headers_encrypted, settings=settings)
@@ -707,6 +748,8 @@ def _catalog_model(model: Model) -> CatalogModel:
         output_price_per_million=model.output_price_per_million,
         cache_read_price_per_million=model.cache_read_price_per_million,
         cache_write_price_per_million=model.cache_write_price_per_million,
+        cache_write_30m_price_per_million=model.cache_write_30m_price_per_million,
+        cache_write_12h_price_per_million=model.cache_write_12h_price_per_million,
         price_multiplier=model.price_multiplier,
         enabled=model.enabled,
         routing_strategy=cast(RoutingStrategy, model.routing_strategy),
@@ -720,6 +763,7 @@ def _catalog_model(model: Model) -> CatalogModel:
                 upstream_model=route.upstream_model,
                 weight=route.weight,
                 enabled=route.enabled,
+                manually_disabled=route.manually_disabled,
             )
             for route in sorted(
                 model.routes,
@@ -733,6 +777,8 @@ def _catalog_model(model: Model) -> CatalogModel:
                 output_price_per_million=tier.output_price_per_million,
                 cache_read_price_per_million=tier.cache_read_price_per_million,
                 cache_write_price_per_million=tier.cache_write_price_per_million,
+                cache_write_30m_price_per_million=tier.cache_write_30m_price_per_million,
+                cache_write_12h_price_per_million=tier.cache_write_12h_price_per_million,
             )
             for tier in sorted(
                 model.price_tiers,
@@ -752,6 +798,8 @@ def _catalog_model(model: Model) -> CatalogModel:
                 output_price_per_million=rule.output_price_per_million,
                 cache_read_price_per_million=rule.cache_read_price_per_million,
                 cache_write_price_per_million=rule.cache_write_price_per_million,
+                cache_write_30m_price_per_million=rule.cache_write_30m_price_per_million,
+                cache_write_12h_price_per_million=rule.cache_write_12h_price_per_million,
             )
             for rule in model.time_price_rules
         ],

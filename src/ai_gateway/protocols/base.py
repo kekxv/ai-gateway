@@ -195,6 +195,10 @@ def validate_usage(usage: CanonicalUsage, field: str = "usage") -> CanonicalUsag
     nonnegative_int(usage.output_tokens, f"{field}.output_tokens")
     nonnegative_int(usage.cache_read_tokens, f"{field}.cache_read_tokens")
     nonnegative_int(usage.cache_write_tokens, f"{field}.cache_write_tokens")
+    write_30m = nonnegative_int(usage.cache_write_tokens_30m, f"{field}.cache_write_tokens_30m")
+    write_12h = nonnegative_int(usage.cache_write_tokens_12h, f"{field}.cache_write_tokens_12h")
+    if write_30m + write_12h > usage.cache_write_tokens:
+        raise UnsupportedFeatureError(field, "cache write lifetime counts exceed cache write total")
     return usage
 
 

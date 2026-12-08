@@ -45,6 +45,8 @@ class UserDashboardSummary(BaseModel):
     completion_tokens_24h: int
     cache_read_tokens_24h: int
     cache_write_tokens_24h: int
+    cache_write_tokens_30m_24h: int
+    cache_write_tokens_12h_24h: int
     total_tokens_24h: int
     cost_24h: Decimal
     average_latency_ms_24h: int | None
@@ -100,6 +102,8 @@ async def get_user_dashboard_summary(
                 func.coalesce(func.sum(RequestLog.cache_write_tokens), 0),
                 func.coalesce(func.sum(RequestLog.cost), Decimal("0")),
                 func.avg(RequestLog.latency_ms),
+                func.coalesce(func.sum(RequestLog.cache_write_tokens_30m), 0),
+                func.coalesce(func.sum(RequestLog.cache_write_tokens_12h), 0),
             ).where(
                 RequestLog.user_id == user.id,
                 RequestLog.created_at >= cutoff_24h,
@@ -189,6 +193,8 @@ async def get_user_dashboard_summary(
         completion_tokens_24h=completion_24h,
         cache_read_tokens_24h=cache_read_24h,
         cache_write_tokens_24h=cache_write_24h,
+        cache_write_tokens_30m_24h=int(request_row[8]),
+        cache_write_tokens_12h_24h=int(request_row[9]),
         total_tokens_24h=prompt_24h + completion_24h + cache_read_24h + cache_write_24h,
         cost_24h=request_row[6],
         average_latency_ms_24h=(

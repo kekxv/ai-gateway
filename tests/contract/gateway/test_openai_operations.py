@@ -940,3 +940,71 @@ async def test_responses_fallback_rejects_nonportable_fields_before_upstream(
     assert response.json()["error"]["code"] == "unsupported_feature"
     assert feature in response.json()["error"]["message"]
     assert seen == []
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_responses_mixed_cache_lifetimes_flow_through_http_and_sse(
+    monkeypatch: pytest.MonkeyPatch,
+    stream: bool,
+) -> None:
+    from ai_gateway.billing.pricing import calculate_cost
+
+    settings = _settings()
+    usage = {
+        "input_tokens": 12000,
+        "output_tokens": 0,
+        "input_tokens_details": {
+            "cached_tokens": 4000,
+            "cache_write_tokens": 7000,
+            "cache_write_tokens_details": {"ttl_30m_tokens": 3000, "ttl_12h_tokens": 4000},
+        },
+    }
+    response_body = {
+        "id": "resp_ttl",
+        "object": "response",
+        "status": "completed",
+        "model": "upstream-model",
+        "output": [],
+        "usage": usage,
+    }
+    raw = (
+        _sse_frame({"type": "response.completed", "response": response_body})
+        if stream
+        else orjson.dumps(response_body)
+    )
+    seen: list[Any] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(orjson.loads(request.content))
+        return httpx.Response(
+            200,
+            content=raw,
+            headers={"content-type": "text/event-stream" if stream else "application/json"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as upstream:
+        app, billing, _ = _gateway_for_route(
+            monkeypatch, settings=settings, route=_openai_route(settings), upstream_client=upstream
+        )
+        payload = {
+            "model": "alias",
+            "input": "hi",
+            "prompt_cache_options": {"ttl": "12h"},
+            "stream": stream,
+        }
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://gateway.test",
+            headers={"authorization": "Bearer sk-gw-test"},
+        ) as client:
+            response = await client.post("/v1/responses", json=payload)
+    assert response.status_code == 200, response.text
+    assert response.content == raw
+    assert seen == [{**payload, "model": "upstream-model"}]
+    assert billing.settled_usage == CanonicalUsage(1000, 0, 4000, 7000, 3000, 4000)
+    assert calculate_cost(
+        input_price=Decimal(1),
+        output_price=Decimal(0),
+        cache_read_price=Decimal("0.1"),
+        usage=billing.settled_usage,
+    ) == Decimal("0.01515000")

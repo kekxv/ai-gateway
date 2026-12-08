@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cacheWriteBreakdown } from '@/utils/cache'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Refresh, Search, View } from '@element-plus/icons-vue'
 import {
@@ -104,6 +105,14 @@ const statusLabels: Readonly<Record<RequestStatus, string>> = {
   completed: '已完成',
   failed: '失败',
   client_disconnected: '客户端已断开',
+}
+
+const sessionAffinityLabels: Readonly<Record<string, string>> = {
+  matched: '命中原供应商',
+  no_affinity_key: '未识别会话 ID',
+  no_binding_or_expired: '无有效绑定',
+  lookup_failed: '查询失败',
+  bound_provider_unavailable: '原供应商不可用',
 }
 
 const protocolLabels: Readonly<Record<Protocol, string>> = {
@@ -486,6 +495,15 @@ onBeforeUnmount(() => {
                   <ElTag size="small" effect="plain" :type="log.stream ? 'primary' : 'info'">
                     {{ log.stream ? '流式' : '非流式' }}
                   </ElTag>
+                  <ElTag
+                    v-if="log.session_affinity_status !== null"
+                    size="small"
+                    effect="plain"
+                    :type="log.session_affinity_status === 'matched' ? 'success' : 'warning'"
+                    :data-test="`session-affinity-${log.session_affinity_status}`"
+                  >
+                    会话路由：{{ sessionAffinityLabels[log.session_affinity_status] ?? log.session_affinity_status }}
+                  </ElTag>
                   <ElTag size="small" effect="light" :type="statusTagType(log.status)">
                     {{ statusLabels[log.status] }}
                   </ElTag>
@@ -496,7 +514,7 @@ onBeforeUnmount(() => {
               </td>
               <td>
                 <div>{{ log.prompt_tokens }} / {{ log.completion_tokens }}</div>
-                <small>缓存 {{ log.cache_read_tokens }} / {{ log.cache_write_tokens }}</small>
+                <small>缓存读 {{ log.cache_read_tokens }} · 写入 {{ log.cache_write_tokens }} · {{ cacheWriteBreakdown(log.cache_write_tokens, log.cache_write_tokens_30m, log.cache_write_tokens_12h) }}</small>
               </td>
               <td class="exact-value">
                 <div>{{ formatMoney(log.cost) }}</div>

@@ -19,6 +19,7 @@ class RouteCandidate:
     websocket_url: str | None
     upstream_model: str
     weight: int
+    responses_websocket_url: str | None = None
     supports_responses: bool = True
     runtime_state: RouteRuntimeState = RouteRuntimeState.CLOSED
     disabled_until: datetime | None = None

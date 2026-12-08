@@ -27,7 +27,7 @@ from ai_gateway.audit.service import (
     RequestResult,
 )
 from ai_gateway.core.config import Settings, get_settings
-from ai_gateway.core.enums import Protocol, RequestStatus, UsageSource
+from ai_gateway.core.enums import Protocol, RequestStatus, SessionAffinityStatus, UsageSource
 from ai_gateway.core.security import hash_password, issue_access_token
 from ai_gateway.db.models import (
     Account,
@@ -163,6 +163,7 @@ async def test_request_lifecycle_writes_started_completion_and_redacted_details(
         inbound_protocol=Protocol.OPENAI,
         transport="http",
         stream=False,
+        session_affinity_status=SessionAffinityStatus.MATCHED,
         headers={
             "Authorization": "Bearer must-not-be-stored",
             "X-Trace": "trace-123",
@@ -183,6 +184,7 @@ async def test_request_lifecycle_writes_started_completion_and_redacted_details(
         "gpt-4.1-mini",
     )
     assert started.status is RequestStatus.STARTED
+    assert started.session_affinity_status is SessionAffinityStatus.MATCHED
     assert started.provider_id is None
     assert started.completed_at is None
     assert started_detail is not None
@@ -207,6 +209,8 @@ async def test_request_lifecycle_writes_started_completion_and_redacted_details(
             completion_tokens=375,
             cache_read_tokens=1000,
             cache_write_tokens=250,
+            cache_write_tokens_30m=150,
+            cache_write_tokens_12h=100,
             usage_source=UsageSource.PROVIDER,
             cost=Decimal("0.00041250"),
             cost_amount=Decimal("0.00012375"),
@@ -228,6 +232,8 @@ async def test_request_lifecycle_writes_started_completion_and_redacted_details(
     assert started.completion_tokens == 375
     assert started.cache_read_tokens == 1000
     assert started.cache_write_tokens == 250
+    assert started.cache_write_tokens_30m == 150
+    assert started.cache_write_tokens_12h == 100
     assert started.usage_source is UsageSource.PROVIDER
     assert started.cost == Decimal("0.00041250")
     assert started.cost_amount == Decimal("0.00012375")
@@ -243,6 +249,8 @@ async def test_request_lifecycle_writes_started_completion_and_redacted_details(
             "output_tokens": 375,
             "cache_read_tokens": 1000,
             "cache_write_tokens": 250,
+            "cache_write_tokens_30m": 150,
+            "cache_write_tokens_12h": 100,
             "source": "provider",
         },
     }
@@ -372,6 +380,7 @@ async def test_claude_sse_response_detail_is_structured_redacted_and_includes_us
             inbound_protocol=Protocol.CLAUDE,
             transport="http",
             stream=True,
+            session_affinity_status=SessionAffinityStatus.MATCHED,
         ),
         b"{}",
     )
@@ -423,6 +432,8 @@ async def test_claude_sse_response_detail_is_structured_redacted_and_includes_us
         "output_tokens": 517,
         "cache_read_tokens": 12000,
         "cache_write_tokens": 8000,
+        "cache_write_tokens_30m": 0,
+        "cache_write_tokens_12h": 0,
         "source": "provider",
     }
 
@@ -924,6 +935,7 @@ async def test_user_list_and_detail_include_readable_catalog_identities(
             inbound_protocol=Protocol.CLAUDE,
             transport="http",
             stream=True,
+            session_affinity_status=SessionAffinityStatus.MATCHED,
         ),
         b"{}",
     )
@@ -963,6 +975,7 @@ async def test_user_list_and_detail_include_readable_catalog_identities(
     assert wrong_requested_model.json()["items"] == []
     assert wrong_resolved_model.json()["items"] == []
     for item in (listing.json()["items"][0], detail.json()):
+        assert item["session_affinity_status"] == "matched"
         assert "user_email" not in item
         assert item["api_key_name"] == "audit-key"
         assert item["api_key_prefix"] == "sk-gw-audit-"

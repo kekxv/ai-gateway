@@ -774,7 +774,7 @@ class TestCacheRecoveryMetadata:
     def test_recovery_usage_round_trips_cache_buckets(self) -> None:
         recovery = ReservationRecovery(
             settlement_key="cache-recovery",
-            usage=CanonicalUsage(10, 5, 7, 3),
+            usage=CanonicalUsage(10, 5, 7, 3, 1, 2),
             usage_source=UsageSource.PROVIDER,
             expires_at=datetime.now(UTC) + timedelta(minutes=5),
         )
@@ -784,8 +784,10 @@ class TestCacheRecoveryMetadata:
 
         assert metadata["recovery_cache_read_tokens"] == 7
         assert metadata["recovery_cache_write_tokens"] == 3
+        assert metadata["recovery_cache_write_tokens_30m"] == 1
+        assert metadata["recovery_cache_write_tokens_12h"] == 2
         assert restored is not None
-        assert restored.usage == CanonicalUsage(10, 5, 7, 3)
+        assert restored.usage == CanonicalUsage(10, 5, 7, 3, 1, 2)
 
     def test_legacy_recovery_metadata_defaults_cache_buckets_to_zero(self) -> None:
         metadata = {

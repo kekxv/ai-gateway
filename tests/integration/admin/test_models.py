@@ -306,6 +306,8 @@ async def test_model_type_and_time_price_rules_round_trip_and_partial_updates(
     expected_rules = [
         {
             **rules[0],
+            "cache_write_30m_price_per_million": None,
+            "cache_write_12h_price_per_million": None,
             "effective_at": "2026-08-16T16:00:00+00:00",
         }
     ]
@@ -399,3 +401,39 @@ async def test_model_time_price_rules_reject_invalid_weekdays_and_time_ranges(
     )
 
     assert response.status_code == 422
+
+
+async def test_cache_lifetime_prices_roundtrip_zero_null_and_nested_rules(
+    admin_client: AsyncClient,
+) -> None:
+    tier = {
+        "max_input_tokens": None,
+        "input_price_per_million": "2",
+        "output_price_per_million": "3",
+        "cache_read_price_per_million": "0.1",
+        "cache_write_price_per_million": "1",
+        "cache_write_30m_price_per_million": "0",
+        "cache_write_12h_price_per_million": "5",
+    }
+    created = await admin_client.post(
+        "/admin/models",
+        json={
+            "canonical_name": "ttl-roundtrip",
+            "display_name": "TTL",
+            "cache_write_30m_price_per_million": "0",
+            "cache_write_12h_price_per_million": "7",
+            "price_tiers": [tier],
+        },
+    )
+    assert created.status_code == 201, created.text
+    model = created.json()
+    assert Decimal(model["cache_write_30m_price_per_million"]) == 0
+    assert Decimal(model["price_tiers"][0]["cache_write_12h_price_per_million"]) == 5
+    updated = await admin_client.patch(
+        f"/admin/models/{model['id']}",
+        json={"cache_write_30m_price_per_million": None, "cache_write_12h_price_per_million": None},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["cache_write_30m_price_per_million"] is None
+    assert updated.json()["cache_write_12h_price_per_million"] is None
+    assert Decimal(updated.json()["price_tiers"][0]["cache_write_30m_price_per_million"]) == 0

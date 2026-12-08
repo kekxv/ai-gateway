@@ -32,6 +32,8 @@ class UserBillingTotals(BaseModel):
     completion_tokens: int
     cache_read_tokens: int
     cache_write_tokens: int
+    cache_write_tokens_30m: int
+    cache_write_tokens_12h: int
     user_cost: Decimal
     average_latency_ms: int | None
 
@@ -136,6 +138,12 @@ def _aggregate_columns() -> tuple[Any, ...]:
         func.coalesce(func.sum(RequestLog.completion_tokens), 0).label("completion_tokens"),
         func.coalesce(func.sum(RequestLog.cache_read_tokens), 0).label("cache_read_tokens"),
         func.coalesce(func.sum(RequestLog.cache_write_tokens), 0).label("cache_write_tokens"),
+        func.coalesce(func.sum(RequestLog.cache_write_tokens_30m), 0).label(
+            "cache_write_tokens_30m"
+        ),
+        func.coalesce(func.sum(RequestLog.cache_write_tokens_12h), 0).label(
+            "cache_write_tokens_12h"
+        ),
         func.coalesce(func.sum(RequestLog.cost), Decimal("0")).label("user_cost"),
         func.coalesce(func.sum(RequestLog.cost_amount), Decimal("0")).label("cost_amount"),
         func.avg(RequestLog.latency_ms).label("average_latency_ms"),
@@ -151,6 +159,8 @@ def _metrics(row: dict[str, Any], *, include_internal_financials: bool) -> dict[
         "completion_tokens": int(row["completion_tokens"]),
         "cache_read_tokens": int(row["cache_read_tokens"]),
         "cache_write_tokens": int(row["cache_write_tokens"]),
+        "cache_write_tokens_30m": int(row["cache_write_tokens_30m"]),
+        "cache_write_tokens_12h": int(row["cache_write_tokens_12h"]),
         "user_cost": row["user_cost"],
         "average_latency_ms": (
             int(round(average_latency)) if average_latency is not None else None
@@ -204,6 +214,8 @@ async def _daily_usage(
                     "completion_tokens": 0,
                     "cache_read_tokens": 0,
                     "cache_write_tokens": 0,
+                    "cache_write_tokens_30m": 0,
+                    "cache_write_tokens_12h": 0,
                     "user_cost": Decimal("0"),
                     **(
                         {"cost_amount": Decimal("0"), "gross_profit": Decimal("0")}

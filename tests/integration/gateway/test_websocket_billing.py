@@ -464,3 +464,131 @@ async def test_mixed_usage_dimensions_refund_exact_monetary_difference_once() ->
     assert [call["amount"] for call in billing.reconciliations] == [Decimal("0.00000500")]
     assert cycle.actual_cost == Decimal("0.00002500")
     assert cycle.charged_cost == Decimal("0.00002500")
+
+
+def test_responses_completed_usage_ignores_created_and_deduplicates_lanes() -> None:
+    import orjson
+
+    usage = WebSocketUsage(Protocol.OPENAI, responses=True)
+    usage.observe_upstream(
+        orjson.dumps(
+            {
+                "type": "response.created",
+                "response": {"id": "r1", "usage": {"input_tokens": 0, "output_tokens": 0}},
+            }
+        )
+    )
+    completed = {
+        "type": "response.completed",
+        "stream_id": "s1",
+        "response": {
+            "id": "r1",
+            "usage": {
+                "input_tokens": 100,
+                "output_tokens": 8,
+                "input_tokens_details": {
+                    "cached_tokens": 10,
+                    "cache_write_tokens": 50,
+                    "cache_write_tokens_details": {"ttl_30m_tokens": 30, "ttl_12h_tokens": 20},
+                },
+            },
+        },
+    }
+    usage.observe_upstream(orjson.dumps(completed))
+    usage.observe_upstream(orjson.dumps(completed))
+    completed["stream_id"] = "s2"
+    completed["response"]["id"] = "r2"
+    usage.observe_upstream(orjson.dumps(completed))
+    assert usage.snapshot().usage == CanonicalUsage(80, 16, 20, 100, 60, 40)
+    assert _usage_delta(
+        usage.snapshot().usage, CanonicalUsage(40, 8, 10, 50, 30, 20)
+    ) == CanonicalUsage(40, 8, 10, 50, 30, 20)
+
+
+def test_responses_completion_keeps_other_lanes_pending_on_disconnect() -> None:
+    import orjson
+
+    usage = WebSocketUsage(Protocol.OPENAI, responses=True)
+    for lane in ("a", "b"):
+        usage.observe_client(
+            orjson.dumps(
+                {
+                    "type": "response.create",
+                    "stream_id": lane,
+                    "model": "m",
+                    "input": [{"role": "user", "content": "hello"}],
+                }
+            )
+        )
+    usage.observe_upstream(
+        '{"type":"response.output_text.delta","stream_id":"b","delta":"pending output"}'
+    )
+    pending = usage.snapshot().usage
+    usage.observe_upstream(
+        '{"type":"response.completed","stream_id":"a","response":{"id":"r-a","usage":{"input_tokens":100,"output_tokens":1}}}'
+    )
+    snapshot = usage.snapshot()
+    assert snapshot.usage.input_tokens == 100 + pending.input_tokens // 2
+    assert snapshot.usage.output_tokens == 1 + pending.output_tokens
+    assert snapshot.usage_source is UsageSource.ESTIMATED
+    usage.observe_upstream(
+        '{"type":"response.queued","stream_id":"b","response":{"id":"r-b","usage":{"input_tokens":0,"output_tokens":0}}}'
+    )
+    usage.observe_upstream(
+        '{"type":"response.failed","stream_id":"b","response":{"id":"r-b","usage":{"input_tokens":50,"output_tokens":2}}}'
+    )
+    assert usage.snapshot().usage == CanonicalUsage(150, 3)
+    assert usage.snapshot().usage_source is UsageSource.PROVIDER
+
+
+@pytest.mark.asyncio
+async def test_websocket_pins_time_prices_across_rule_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime, time
+
+    import ai_gateway.gateway.websocket as gateway_module
+    from ai_gateway.db.models import Model, ModelTimePriceRule
+
+    class Clock(datetime):
+        current = datetime(2026, 8, 17, 1, 0, tzinfo=UTC)
+
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return cls.current
+
+    monkeypatch.setattr(gateway_module, "datetime", Clock)
+    model = Model(
+        canonical_name="time-ws",
+        display_name="Time WS",
+        input_price_per_million=Decimal(100),
+        output_price_per_million=Decimal(0),
+        time_price_rules=[
+            ModelTimePriceRule(
+                weekdays=31,
+                start_time=time(9),
+                end_time=time(10),
+                input_price_per_million=Decimal(2),
+                output_price_per_million=Decimal(0),
+            )
+        ],
+    )
+    billing = FakeBilling(reservation_amount=Decimal(100))
+    usage = WebSocketUsage(Protocol.OPENAI, responses=True)
+    cycle = WebSocketBillingCycle(
+        billing=billing,
+        user_id=1,
+        model=model,
+        billing_key="time-fixed",
+        usage=usage,
+        max_output_tokens=10,
+    )
+    await cycle.reserve_initial(estimated_input_tokens=1)
+    Clock.current = datetime(2026, 8, 17, 3, 0, tzinfo=UTC)
+    await cycle.authorize_frame(
+        "upstream",
+        '{"type":"response.completed","response":{"id":"r1","usage":{"input_tokens":1000000,"output_tokens":0}}}',
+    )
+    await cycle.finalize()
+    assert sum(item["cost"] for item in billing.settlements) == Decimal("2.00000000")
+    assert billing.reservations[0]["pricing_at"] == datetime(2026, 8, 17, 1, 0, tzinfo=UTC)

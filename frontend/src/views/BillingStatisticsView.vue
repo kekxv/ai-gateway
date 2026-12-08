@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cacheWriteBreakdown } from '@/utils/cache'
 import { computed, onBeforeUnmount, onMounted, ref, type Component } from 'vue'
 import { BarChart, type BarSeriesOption, LineChart, type LineSeriesOption } from 'echarts/charts'
 import {
@@ -366,8 +367,10 @@ onBeforeUnmount(() => {
     </ElResult>
     <template v-else-if="totals">
       <section class="kpi-grid" aria-label="账单汇总">
+        <ElCard shadow="never"><span>Tokens</span><strong>{{ formatInteger(totals.prompt_tokens + totals.completion_tokens + totals.cache_read_tokens + totals.cache_write_tokens) }}</strong><small>输入、输出与缓存汇总</small></ElCard>
         <ElCard shadow="never"><span>请求</span><strong>{{ formatInteger(totals.requests) }}</strong><small>失败率 {{ formatPercent(totals.failed_requests, totals.requests) }}</small></ElCard>
-        <ElCard shadow="never"><span>Tokens</span><strong>{{ formatInteger(totals.prompt_tokens + totals.completion_tokens + totals.cache_read_tokens + totals.cache_write_tokens) }}</strong><small>输入、输出与缓存</small></ElCard>
+        <ElCard shadow="never"><span>缓存写入（30 分钟）</span><strong>{{ totals.cache_write_tokens_30m == null ? '—' : formatInteger(totals.cache_write_tokens_30m) }}</strong><small>{{ totals.cache_write_tokens_30m == null ? '历史汇总记录不可拆分' : '按 TTL 统计' }}</small></ElCard>
+        <ElCard shadow="never"><span>缓存写入（12 小时）</span><strong>{{ totals.cache_write_tokens_12h == null ? '—' : formatInteger(totals.cache_write_tokens_12h) }}</strong><small>{{ totals.cache_write_tokens_12h == null ? '历史汇总记录不可拆分' : '按 TTL 统计' }}</small></ElCard>
         <ElCard shadow="never"><span>用户费用</span><strong>{{ formatMoney(totals.user_cost) }}</strong><small>所选范围</small></ElCard>
         <ElCard v-if="isAdmin && adminStatistics" data-test="internal-cost-kpi" shadow="never"><span>内部成本</span><strong>{{ formatMoney(adminStatistics.totals.cost_amount) }}</strong><small>所选范围</small></ElCard>
         <ElCard v-if="isAdmin && adminStatistics" data-test="gross-profit-kpi" shadow="never"><span>毛利</span><strong>{{ formatMoney(adminStatistics.totals.gross_profit) }}</strong><small>收入减内部成本</small></ElCard>
@@ -383,6 +386,7 @@ onBeforeUnmount(() => {
         </div>
         <ElTable :data="pagedStats" stripe>
           <ElTableColumn prop="name" label="名称" min-width="180" />
+          <ElTableColumn label="缓存写入 TTL" min-width="280"><template #default="{ row }">{{ cacheWriteBreakdown(row.cache_write_tokens, row.cache_write_tokens_30m, row.cache_write_tokens_12h) }}</template></ElTableColumn>
           <ElTableColumn prop="requests" label="请求" min-width="100" />
           <ElTableColumn label="失败率" min-width="110"><template #default="{ row }">{{ formatPercent(row.failed_requests, row.requests) }}</template></ElTableColumn>
           <ElTableColumn label="用户费用" min-width="140"><template #default="{ row }">{{ formatMoney(row.user_cost) }}</template></ElTableColumn>
@@ -393,6 +397,7 @@ onBeforeUnmount(() => {
         <ElPagination v-if="activeStats.length > pageSize" v-model:current-page="currentPage" background layout="prev, pager, next" :page-size="pageSize" :total="activeStats.length" />
       </section>
 
+      <p>{{ cacheWriteBreakdown(totals.cache_write_tokens, totals.cache_write_tokens_30m, totals.cache_write_tokens_12h) }}</p>
       <section class="charts-grid">
         <ElCard shadow="never" class="chart-card chart-card--wide"><h2>趋势</h2><VChart :option="trendChart" autoresize /></ElCard>
         <ElCard v-if="isAdmin" shadow="never" class="chart-card"><h2>供应商分布</h2><VChart :option="providerChart" autoresize /></ElCard>

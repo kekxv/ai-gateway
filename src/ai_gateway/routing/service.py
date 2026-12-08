@@ -96,6 +96,7 @@ class Router:
         requested_model: str | None = None,
         excluded_route_ids: frozenset[int] | set[int] = frozenset(),
         require_websocket: bool = False,
+        require_responses_websocket: bool = False,
         preferred_provider_id: int | None = None,
     ) -> RouteCandidate:
         model_ids, requested_name = _model_identity(model, requested_model)
@@ -111,6 +112,7 @@ class Router:
                             principal=principal,
                             required_protocol=protocol,
                             require_websocket=require_websocket,
+                            require_responses_websocket=require_responses_websocket,
                             now=now,
                             excluded_route_ids=excluded_route_ids,
                         )
@@ -352,6 +354,7 @@ async def select_route(
     mutation_session_factory: MutationSessionFactory | None = None,
     excluded_route_ids: frozenset[int] | set[int] = frozenset(),
     require_websocket: bool = False,
+    require_responses_websocket: bool = False,
     preferred_provider_id: int | None = None,
 ) -> RouteCandidate:
     return await Router(
@@ -367,6 +370,7 @@ async def select_route(
         requested_model=requested_model,
         excluded_route_ids=excluded_route_ids,
         require_websocket=require_websocket,
+        require_responses_websocket=require_responses_websocket,
         preferred_provider_id=preferred_provider_id,
     )
 
@@ -412,12 +416,21 @@ def _transport_condition(
     protocol: Any,
     required_protocol: Protocol | None,
     require_websocket: bool,
+    require_responses_websocket: bool = False,
 ) -> Any:
     conditions = []
     if required_protocol is not None:
         conditions.append(protocol.protocol == required_protocol)
     if require_websocket:
         conditions.append(protocol.websocket_url.is_not(None))
+    if require_responses_websocket:
+        conditions.extend(
+            [
+                protocol.responses_websocket_url.is_not(None),
+                protocol.supports_responses.is_(True),
+                protocol.protocol == Protocol.OPENAI,
+            ]
+        )
     return and_(*conditions) if conditions else true()
 
 
@@ -444,6 +457,7 @@ def _route_exists(
     principal: ApiKeyPrincipal,
     required_protocol: Protocol | None,
     require_websocket: bool,
+    require_responses_websocket: bool = False,
     now: datetime,
     removed_filter: str,
 ) -> Any:
@@ -453,7 +467,9 @@ def _route_exists(
     protocol = aliased(ProviderProtocol)
     filters = {
         "scope": _scope_condition(route, principal),
-        "transport": _transport_condition(protocol, required_protocol, require_websocket),
+        "transport": _transport_condition(
+            protocol, required_protocol, require_websocket, require_responses_websocket
+        ),
         "health": _health_condition(route, now),
     }
     conditions = [
@@ -476,6 +492,7 @@ def _candidate_query(
     principal: ApiKeyPrincipal,
     required_protocol: Protocol | None,
     require_websocket: bool,
+    require_responses_websocket: bool = False,
     now: datetime,
     excluded_route_ids: frozenset[int] | set[int] = frozenset(),
 ) -> Select[tuple[Any, ...]]:
@@ -488,6 +505,7 @@ def _candidate_query(
             ProviderProtocol.protocol,
             ProviderProtocol.base_url,
             ProviderProtocol.websocket_url,
+            ProviderProtocol.responses_websocket_url,
             ProviderProtocol.supports_responses,
             ModelRoute.upstream_model,
             ModelRoute.weight,
@@ -506,7 +524,9 @@ def _candidate_query(
         .where(
             _base_conditions(ModelRoute, Model, Provider, ProviderProtocol, model_ids),
             _scope_condition(ModelRoute, principal),
-            _transport_condition(ProviderProtocol, required_protocol, require_websocket),
+            _transport_condition(
+                ProviderProtocol, required_protocol, require_websocket, require_responses_websocket
+            ),
             _health_condition(ModelRoute, now),
             ModelRoute.id.not_in(excluded_route_ids) if excluded_route_ids else true(),
         )
@@ -518,6 +538,7 @@ def _candidate_query(
         principal=principal,
         required_protocol=required_protocol,
         require_websocket=require_websocket,
+        require_responses_websocket=require_responses_websocket,
         now=now,
         removed_filter="scope",
     )
@@ -526,6 +547,7 @@ def _candidate_query(
         principal=principal,
         required_protocol=required_protocol,
         require_websocket=require_websocket,
+        require_responses_websocket=require_responses_websocket,
         now=now,
         removed_filter="transport",
     )
@@ -534,6 +556,7 @@ def _candidate_query(
         principal=principal,
         required_protocol=required_protocol,
         require_websocket=require_websocket,
+        require_responses_websocket=require_responses_websocket,
         now=now,
         removed_filter="health",
     )
@@ -558,6 +581,7 @@ def _candidate_from_row(row: Any) -> RouteCandidate:
         protocol=Protocol(row["protocol"]),
         base_url=cast(str, row["base_url"]),
         websocket_url=cast(str | None, row["websocket_url"]),
+        responses_websocket_url=cast(str | None, row.get("responses_websocket_url")),
         supports_responses=bool(row["supports_responses"]),
         upstream_model=cast(str, row["upstream_model"]),
         weight=cast(int, row["weight"]),

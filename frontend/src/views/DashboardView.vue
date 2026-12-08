@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cacheWriteBreakdown } from '@/utils/cache'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { BarChart, type BarSeriesOption, LineChart, type LineSeriesOption } from 'echarts/charts'
 import {
@@ -226,8 +227,14 @@ const usageMetrics = computed<MetricItem[]>(() => {
       value: formatCompactInteger(data.cache_read_tokens_24h),
     },
     {
-      label: '缓存写入',
-      value: formatCompactInteger(data.cache_write_tokens_24h),
+      label: '缓存写入（30 分钟）',
+      value: data.cache_write_tokens_30m_24h == null ? '—' : formatCompactInteger(data.cache_write_tokens_30m_24h),
+      hint: cacheWriteBreakdown(data.cache_write_tokens_24h, data.cache_write_tokens_30m_24h, data.cache_write_tokens_12h_24h),
+    },
+    {
+      label: '缓存写入（12 小时）',
+      value: data.cache_write_tokens_12h_24h == null ? '—' : formatCompactInteger(data.cache_write_tokens_12h_24h),
+      hint: cacheWriteBreakdown(data.cache_write_tokens_24h, data.cache_write_tokens_30m_24h, data.cache_write_tokens_12h_24h),
     },
     {
       label: '平均延迟',

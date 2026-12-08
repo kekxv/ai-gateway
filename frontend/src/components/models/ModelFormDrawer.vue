@@ -48,6 +48,8 @@ interface PriceTierRow {
   outputPrice: string
   cacheReadPrice: string
   cacheWritePrice: string
+  cacheWrite30mPrice: string
+  cacheWrite12hPrice: string
   error: string
 }
 
@@ -61,6 +63,8 @@ interface TimePriceRuleRow {
   outputPrice: string
   cacheReadPrice: string
   cacheWritePrice: string
+  cacheWrite30mPrice: string
+  cacheWrite12hPrice: string
   error: string
 }
 
@@ -92,6 +96,8 @@ const inputPrice = ref('0')
 const outputPrice = ref('0')
 const cacheReadPrice = ref('0')
 const cacheWritePrice = ref('0')
+const cacheWrite30mPrice = ref('')
+const cacheWrite12hPrice = ref('')
 const priceMultiplier = ref(1.0)
 const enabled = ref(true)
 const aliases = ref<AliasRow[]>([])
@@ -207,6 +213,10 @@ function normalizeDecimalInput(value: string): string {
   return fraction === '' ? normalizedInteger : `${normalizedInteger}.${fraction}`
 }
 
+function optionalPrice(value: string | null | undefined): string | null {
+  return value == null || value.trim() === '' ? null : normalizeDecimalInput(value.trim())
+}
+
 function resetErrors(): void {
   canonicalNameError.value = ''
   displayNameError.value = ''
@@ -231,6 +241,8 @@ function clearDraft(): void {
   outputPrice.value = '0'
   cacheReadPrice.value = '0'
   cacheWritePrice.value = '0'
+  cacheWrite30mPrice.value = ''
+  cacheWrite12hPrice.value = ''
   priceMultiplier.value = 1.0
   enabled.value = true
   aliases.value = []
@@ -252,6 +264,8 @@ function resetForm(): void {
   outputPrice.value = normalizeDecimalInput(model?.output_price_per_million ?? '0')
   cacheReadPrice.value = normalizeDecimalInput(model?.cache_read_price_per_million ?? '0')
   cacheWritePrice.value = normalizeDecimalInput(model?.cache_write_price_per_million ?? '0')
+  cacheWrite30mPrice.value = model?.cache_write_30m_price_per_million == null ? '' : normalizeDecimalInput(model.cache_write_30m_price_per_million)
+  cacheWrite12hPrice.value = model?.cache_write_12h_price_per_million == null ? '' : normalizeDecimalInput(model.cache_write_12h_price_per_million)
   priceMultiplier.value = Number(model?.price_multiplier ?? 1.0)
   enabled.value = model?.enabled ?? true
   aliases.value =
@@ -272,6 +286,8 @@ function resetForm(): void {
         outputPrice: normalizeDecimalInput(tier.output_price_per_million),
         cacheReadPrice: normalizeDecimalInput(tier.cache_read_price_per_million),
         cacheWritePrice: normalizeDecimalInput(tier.cache_write_price_per_million),
+        cacheWrite30mPrice: tier.cache_write_30m_price_per_million == null ? '' : normalizeDecimalInput(tier.cache_write_30m_price_per_million),
+        cacheWrite12hPrice: tier.cache_write_12h_price_per_million == null ? '' : normalizeDecimalInput(tier.cache_write_12h_price_per_million),
         error: '',
       }
     }) ?? []
@@ -286,6 +302,8 @@ function resetForm(): void {
       outputPrice: normalizeDecimalInput(rule.output_price_per_million),
       cacheReadPrice: normalizeDecimalInput(rule.cache_read_price_per_million),
       cacheWritePrice: normalizeDecimalInput(rule.cache_write_price_per_million),
+      cacheWrite30mPrice: rule.cache_write_30m_price_per_million == null ? '' : normalizeDecimalInput(rule.cache_write_30m_price_per_million),
+      cacheWrite12hPrice: rule.cache_write_12h_price_per_million == null ? '' : normalizeDecimalInput(rule.cache_write_12h_price_per_million),
       error: '',
     })) ?? []
   resetErrors()
@@ -322,6 +340,8 @@ function addPriceTier(): void {
     outputPrice: outputPrice.value,
     cacheReadPrice: cacheReadPrice.value,
     cacheWritePrice: cacheWritePrice.value,
+    cacheWrite30mPrice: cacheWrite30mPrice.value,
+    cacheWrite12hPrice: cacheWrite12hPrice.value,
     error: '',
   }
   if (priceTiers.value.length === 0) priceTiers.value.push(row)
@@ -345,6 +365,8 @@ function addTimePriceRule(): void {
     outputPrice: outputPrice.value,
     cacheReadPrice: cacheReadPrice.value,
     cacheWritePrice: cacheWritePrice.value,
+    cacheWrite30mPrice: cacheWrite30mPrice.value,
+    cacheWrite12hPrice: cacheWrite12hPrice.value,
     error: '',
   })
 }
@@ -396,6 +418,8 @@ function tierPayload(): ModelPriceTierInput[] {
     output_price_per_million: row.outputPrice,
     cache_read_price_per_million: row.cacheReadPrice,
     cache_write_price_per_million: row.cacheWritePrice,
+    cache_write_30m_price_per_million: row.cacheWrite30mPrice.trim() === '' ? null : row.cacheWrite30mPrice.trim(),
+    cache_write_12h_price_per_million: row.cacheWrite12hPrice.trim() === '' ? null : row.cacheWrite12hPrice.trim(),
   }))
 }
 
@@ -409,6 +433,8 @@ function timePriceRulePayload(): ModelTimePriceRuleInput[] {
     output_price_per_million: rule.outputPrice,
     cache_read_price_per_million: rule.cacheReadPrice,
     cache_write_price_per_million: rule.cacheWritePrice,
+    cache_write_30m_price_per_million: rule.cacheWrite30mPrice.trim() === '' ? null : rule.cacheWrite30mPrice.trim(),
+    cache_write_12h_price_per_million: rule.cacheWrite12hPrice.trim() === '' ? null : rule.cacheWrite12hPrice.trim(),
   }))
 }
 
@@ -421,10 +447,12 @@ function timePriceRulesChanged(model: ModelResponse): boolean {
       rule.effective_at === null || rule.effective_at === undefined
         ? null
         : rule.effective_at.slice(0, 16),
-    input_price_per_million: rule.input_price_per_million,
-    output_price_per_million: rule.output_price_per_million,
-    cache_read_price_per_million: rule.cache_read_price_per_million,
-    cache_write_price_per_million: rule.cache_write_price_per_million,
+    input_price_per_million: normalizeDecimalInput(rule.input_price_per_million),
+    output_price_per_million: normalizeDecimalInput(rule.output_price_per_million),
+    cache_read_price_per_million: normalizeDecimalInput(rule.cache_read_price_per_million),
+    cache_write_price_per_million: normalizeDecimalInput(rule.cache_write_price_per_million),
+    cache_write_30m_price_per_million: optionalPrice(rule.cache_write_30m_price_per_million),
+    cache_write_12h_price_per_million: optionalPrice(rule.cache_write_12h_price_per_million),
   }))
   return JSON.stringify(timePriceRulePayload()) !== JSON.stringify(stored)
 }
@@ -445,7 +473,9 @@ function priceTiersChanged(model: ModelResponse): boolean {
       normalizeDecimalInput(tier.cache_read_price_per_million) !==
         normalizeDecimalInput(stored.cache_read_price_per_million) ||
       normalizeDecimalInput(tier.cache_write_price_per_million) !==
-        normalizeDecimalInput(stored.cache_write_price_per_million)
+        normalizeDecimalInput(stored.cache_write_price_per_million) ||
+      optionalPrice(tier.cache_write_30m_price_per_million) !== optionalPrice(stored.cache_write_30m_price_per_million) ||
+      optionalPrice(tier.cache_write_12h_price_per_million) !== optionalPrice(stored.cache_write_12h_price_per_million)
     )
   })
 }
@@ -469,6 +499,9 @@ function validate(): string | null {
     cacheWritePriceError.value = '请输入非负价格，最多 12 位整数和 8 位小数'
   }
 
+  if ([cacheWrite30mPrice.value, cacheWrite12hPrice.value].some((price) => price.trim() !== '' && !decimalPattern.test(price.trim()))) {
+    cacheWritePriceError.value = 'TTL 价格需留空或填写非负价格，最多 8 位小数'
+  }
   const seen = new Set<string>()
   for (const row of aliases.value) {
     const value = row.alias.trim()
@@ -480,7 +513,7 @@ function validate(): string | null {
   let previousLimit = 0
   for (const [index, row] of priceTiers.value.entries()) {
     const prices = [row.inputPrice, row.outputPrice, row.cacheReadPrice, row.cacheWritePrice]
-    if (prices.some((price) => !decimalPattern.test(price))) {
+    if ([row.cacheWrite30mPrice, row.cacheWrite12hPrice].some((price) => price.trim() !== '' && !decimalPattern.test(price.trim())) || prices.some((price) => !decimalPattern.test(price))) {
       row.error = '四项价格均需为非负小数，最多 8 位小数'
       continue
     }
@@ -497,6 +530,7 @@ function validate(): string | null {
     if (
       row.weekdays.length === 0 ||
       row.startTime >= row.endTime ||
+      [row.cacheWrite30mPrice, row.cacheWrite12hPrice].some((price) => price.trim() !== '' && !decimalPattern.test(price.trim())) ||
       [row.inputPrice, row.outputPrice, row.cacheReadPrice, row.cacheWritePrice].some(
         (price) => !decimalPattern.test(price),
       )
@@ -519,6 +553,10 @@ function validate(): string | null {
   const invalidTier = priceTiers.value.findIndex((row) => row.error !== '')
   if (invalidTier !== -1) {
     return `[data-validation="model-price-tier-${String(invalidTier)}"] input`
+  }
+  const invalidTimeRule = timePriceRules.value.findIndex((row) => row.error !== '')
+  if (invalidTimeRule !== -1) {
+    return '[data-test="model-time-rule-start-' + String(invalidTimeRule) + '"]'
   }
   const invalidAlias = aliases.value.findIndex((row) => row.error !== '')
   return invalidAlias === -1
@@ -552,6 +590,8 @@ function submitForm(): void {
       output_price_per_million: outputPrice.value,
       cache_read_price_per_million: cacheReadPrice.value,
       cache_write_price_per_million: cacheWritePrice.value,
+      cache_write_30m_price_per_million: cacheWrite30mPrice.value.trim() === '' ? null : cacheWrite30mPrice.value.trim(),
+      cache_write_12h_price_per_million: cacheWrite12hPrice.value.trim() === '' ? null : cacheWrite12hPrice.value.trim(),
       price_multiplier: priceMultiplier.value,
       enabled: enabled.value,
       aliases: aliasPayload,
@@ -586,6 +626,10 @@ function submitForm(): void {
   if (cacheWritePrice.value !== normalizeDecimalInput(model.cache_write_price_per_million)) {
     payload.cache_write_price_per_million = cacheWritePrice.value
   }
+  const write30m = cacheWrite30mPrice.value.trim() === '' ? null : cacheWrite30mPrice.value.trim()
+  const write12h = cacheWrite12hPrice.value.trim() === '' ? null : cacheWrite12hPrice.value.trim()
+  if (write30m !== optionalPrice(model.cache_write_30m_price_per_million)) payload.cache_write_30m_price_per_million = write30m
+  if (write12h !== optionalPrice(model.cache_write_12h_price_per_million)) payload.cache_write_12h_price_per_million = write12h
   if (priceMultiplier.value !== Number(model.price_multiplier)) {
     payload.price_multiplier = priceMultiplier.value
   }
@@ -690,6 +734,12 @@ function submitForm(): void {
               spellcheck="false"
             />
           </ElFormItem>
+          <ElFormItem label="缓存写入价格（30 分钟 TTL，每百万令牌）" hint="留空使用输入价格 × 1.25；0 表示免费">
+            <ElInput v-model="cacheWrite30mPrice" data-test="model-cache-write-30m-price" inputmode="decimal" placeholder="自动（输入价 × 1.25）" />
+          </ElFormItem>
+          <ElFormItem label="缓存写入价格（12 小时 TTL，每百万令牌）" hint="留空使用输入价格 × 2.5；0 表示免费">
+            <ElInput v-model="cacheWrite12hPrice" data-test="model-cache-write-12h-price" inputmode="decimal" placeholder="自动（输入价 × 2.5）" />
+          </ElFormItem>
           <ElFormItem
             data-test="price-multiplier-field"
             data-validation="price-multiplier"
@@ -780,6 +830,8 @@ function submitForm(): void {
               <ElFormItem label="输出价格"><ElInput v-model="row.outputPrice" :data-test="`model-tier-output-${String(index)}`" inputmode="decimal" spellcheck="false" /></ElFormItem>
               <ElFormItem label="缓存读取价格"><ElInput v-model="row.cacheReadPrice" :data-test="`model-tier-cache-read-${String(index)}`" inputmode="decimal" spellcheck="false" /></ElFormItem>
               <ElFormItem label="缓存写入价格"><ElInput v-model="row.cacheWritePrice" :data-test="`model-tier-cache-write-${String(index)}`" inputmode="decimal" spellcheck="false" /></ElFormItem>
+              <ElFormItem label="30 分钟缓存写入（留空自动）"><ElInput v-model="row.cacheWrite30mPrice" :data-test="`model-tier-cache-write-30m-${String(index)}`" inputmode="decimal" placeholder="输入价 × 1.25" /></ElFormItem>
+              <ElFormItem label="12 小时缓存写入（留空自动）"><ElInput v-model="row.cacheWrite12hPrice" :data-test="`model-tier-cache-write-12h-${String(index)}`" inputmode="decimal" placeholder="输入价 × 2.5" /></ElFormItem>
             </div>
           </div>
         </section>
@@ -818,6 +870,8 @@ function submitForm(): void {
               <ElFormItem label="输出价格"><ElInput v-model="rule.outputPrice" inputmode="decimal" /></ElFormItem>
               <ElFormItem label="缓存读取价格"><ElInput v-model="rule.cacheReadPrice" inputmode="decimal" /></ElFormItem>
               <ElFormItem label="缓存写入价格"><ElInput v-model="rule.cacheWritePrice" inputmode="decimal" /></ElFormItem>
+              <ElFormItem label="30 分钟缓存写入（留空自动）"><ElInput v-model="rule.cacheWrite30mPrice" :data-test="`model-time-rule-cache-write-30m-${String(index)}`" inputmode="decimal" placeholder="输入价 × 1.25" /></ElFormItem>
+              <ElFormItem label="12 小时缓存写入（留空自动）"><ElInput v-model="rule.cacheWrite12hPrice" :data-test="`model-time-rule-cache-write-12h-${String(index)}`" inputmode="decimal" placeholder="输入价 × 2.5" /></ElFormItem>
             </div>
           </div>
         </section>

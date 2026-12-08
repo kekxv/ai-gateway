@@ -68,3 +68,21 @@ async def test_affinity_store_discards_expired_binding(test_engine: AsyncEngine)
         now[0] += timedelta(hours=1, seconds=1)
 
         assert await store.resolve(api_key_id, affinity_hash) is None
+
+
+async def test_affinity_store_keeps_session_route_after_several_idle_hours(
+    test_engine: AsyncEngine,
+) -> None:
+    api_key_id, provider_id, _ = await _records(test_engine)
+    now = [datetime(2026, 12, 7, 23, 34, tzinfo=UTC).replace(tzinfo=None)]
+    affinity_hash = sha256(b"long-lived-cli-session").digest()
+    async with AsyncSession(test_engine, expire_on_commit=False) as caller:
+        store = SessionAffinityStore(
+            caller,
+            ttl=timedelta(hours=3),
+            clock=lambda: now[0],
+        )
+        await store.bind(api_key_id, affinity_hash, provider_id)
+        now[0] += timedelta(hours=2, minutes=59)
+
+        assert await store.resolve(api_key_id, affinity_hash) == provider_id

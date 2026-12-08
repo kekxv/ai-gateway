@@ -1750,9 +1750,14 @@ def _responses_incomplete_details(finish_reason: FinishReason) -> dict[str, str]
 def _encode_responses_usage(usage: CanonicalUsage) -> dict[str, Any]:
     validate_usage(usage)
     total_input = usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens
-    input_details = {"cached_tokens": usage.cache_read_tokens}
+    input_details: dict[str, Any] = {"cached_tokens": usage.cache_read_tokens}
     if usage.cache_write_tokens:
         input_details["cache_write_tokens"] = usage.cache_write_tokens
+    if usage.cache_write_tokens_30m or usage.cache_write_tokens_12h:
+        input_details["cache_write_tokens_details"] = {
+            "ttl_30m_tokens": usage.cache_write_tokens_30m,
+            "ttl_12h_tokens": usage.cache_write_tokens_12h,
+        }
     return {
         "input_tokens": total_input,
         "input_tokens_details": input_details,

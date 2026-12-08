@@ -51,7 +51,7 @@ from ai_gateway.billing.usage import (
 from ai_gateway.catalog.repository import CatalogRepository
 from ai_gateway.catalog.schemas import ResolvedModel
 from ai_gateway.core.config import Settings
-from ai_gateway.core.enums import Protocol, RouteRuntimeState, UsageSource
+from ai_gateway.core.enums import Protocol, RouteRuntimeState, SessionAffinityStatus, UsageSource
 from ai_gateway.core.errors import GatewayError
 from ai_gateway.core.limits import MODEL_SELECTOR_MAX_LENGTH
 from ai_gateway.core.logging import current_request_id
@@ -407,6 +407,7 @@ class GatewayService:
         affinity_hash = client_session_affinity_hash(request.headers, payload)
         affinity_store = self._affinity_store
         preferred_provider_id: int | None = None
+        affinity_lookup_failed = False
         if affinity_hash is not None:
             try:
                 if affinity_store is None:
@@ -419,6 +420,7 @@ class GatewayService:
                     affinity_hash,
                 )
             except Exception:
+                affinity_lookup_failed = True
                 logger.warning("session affinity lookup failed", exc_info=True)
 
         route_router = self._router_factory(self._session)
@@ -573,9 +575,18 @@ class GatewayService:
         provider: Provider | None = None
         try:
             correlation_id = _audit_correlation_id(request)
+            affinity_status = SessionAffinityStatus(
+                _session_affinity_status(
+                    affinity_hash=affinity_hash,
+                    preferred_provider_id=preferred_provider_id,
+                    selected_provider_id=initial_route.provider_id,
+                    lookup_failed=affinity_lookup_failed,
+                )
+            )
             audit_metadata = {
                 "requested_model": requested_model,
                 "canonical_model": priced_model.canonical_name,
+                "session_affinity": affinity_status.value,
             }
             if correlation_id is not None:
                 audit_metadata["client_request_id"] = correlation_id
@@ -591,6 +602,7 @@ class GatewayService:
                     stream=canonical.stream,
                     headers=_audit_headers(request, correlation_id),
                     metadata=audit_metadata,
+                    session_affinity_status=affinity_status,
                 ),
                 raw_body,
                 request_id=audit_id,
@@ -782,6 +794,8 @@ class GatewayService:
                     completion_tokens=usage_result.usage.output_tokens,
                     cache_read_tokens=usage_result.usage.cache_read_tokens,
                     cache_write_tokens=usage_result.usage.cache_write_tokens,
+                    cache_write_tokens_30m=usage_result.usage.cache_write_tokens_30m,
+                    cache_write_tokens_12h=usage_result.usage.cache_write_tokens_12h,
                     usage_source=usage_result.usage_source,
                     cost=settlement.actual_cost,
                     cost_amount=settlement.cost_amount,
@@ -1034,6 +1048,8 @@ class GatewayService:
                         completion_tokens=usage_result.usage.output_tokens,
                         cache_read_tokens=usage_result.usage.cache_read_tokens,
                         cache_write_tokens=usage_result.usage.cache_write_tokens,
+                        cache_write_tokens_30m=usage_result.usage.cache_write_tokens_30m,
+                        cache_write_tokens_12h=usage_result.usage.cache_write_tokens_12h,
                         usage_source=usage_result.usage_source,
                         cost=settlement_cost,
                         cost_amount=settlement_cost_amount,
@@ -1067,6 +1083,8 @@ class GatewayService:
                         completion_tokens=usage_result.usage.output_tokens,
                         cache_read_tokens=usage_result.usage.cache_read_tokens,
                         cache_write_tokens=usage_result.usage.cache_write_tokens,
+                        cache_write_tokens_30m=usage_result.usage.cache_write_tokens_30m,
+                        cache_write_tokens_12h=usage_result.usage.cache_write_tokens_12h,
                         usage_source=usage_result.usage_source,
                         cost=settlement_cost,
                         cost_amount=settlement_cost_amount,
@@ -1177,6 +1195,16 @@ class GatewayService:
                     ),
                     cache_write_tokens=(
                         charged_usage_result.usage.cache_write_tokens
+                        if charged_usage_result is not None
+                        else 0
+                    ),
+                    cache_write_tokens_30m=(
+                        charged_usage_result.usage.cache_write_tokens_30m
+                        if charged_usage_result is not None
+                        else 0
+                    ),
+                    cache_write_tokens_12h=(
+                        charged_usage_result.usage.cache_write_tokens_12h
                         if charged_usage_result is not None
                         else 0
                     ),
@@ -2449,6 +2477,26 @@ async def _release_read_session(session: object) -> None:
 
     if isinstance(session, AsyncSession):
         await session.close()
+
+
+def _session_affinity_status(
+    *,
+    affinity_hash: bytes | None,
+    preferred_provider_id: int | None,
+    selected_provider_id: int,
+    lookup_failed: bool,
+) -> str:
+    """Describe provider affinity without exposing or logging a session identifier."""
+
+    if affinity_hash is None:
+        return SessionAffinityStatus.NO_AFFINITY_KEY.value
+    if lookup_failed:
+        return SessionAffinityStatus.LOOKUP_FAILED.value
+    if preferred_provider_id is None:
+        return SessionAffinityStatus.NO_BINDING_OR_EXPIRED.value
+    if preferred_provider_id == selected_provider_id:
+        return SessionAffinityStatus.MATCHED.value
+    return SessionAffinityStatus.BOUND_PROVIDER_UNAVAILABLE.value
 
 
 def _elapsed_ms(started_at: float) -> int:

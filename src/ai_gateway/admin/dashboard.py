@@ -78,6 +78,8 @@ class DashboardSummary(BaseModel):
     completion_tokens_24h: int
     cache_read_tokens_24h: int
     cache_write_tokens_24h: int
+    cache_write_tokens_30m_24h: int
+    cache_write_tokens_12h_24h: int
     total_tokens_24h: int
     cost_24h: Decimal
     cost_amount_24h: Decimal
@@ -173,6 +175,8 @@ async def get_dashboard_summary(
                 func.coalesce(func.sum(RequestLog.cost), Decimal("0")),
                 func.coalesce(func.sum(RequestLog.cost_amount), Decimal("0")),
                 func.avg(RequestLog.latency_ms),
+                func.coalesce(func.sum(RequestLog.cache_write_tokens_30m), 0),
+                func.coalesce(func.sum(RequestLog.cache_write_tokens_12h), 0),
             ).where(
                 RequestLog.created_at >= cutoff_24h,
                 RequestLog.created_at <= now,
@@ -367,6 +371,8 @@ async def get_dashboard_summary(
         completion_tokens_24h=completion_24h,
         cache_read_tokens_24h=cache_read_24h,
         cache_write_tokens_24h=cache_write_24h,
+        cache_write_tokens_30m_24h=int(request_row[9]),
+        cache_write_tokens_12h_24h=int(request_row[10]),
         total_tokens_24h=prompt_24h + completion_24h + cache_read_24h + cache_write_24h,
         cost_24h=cost_24h,
         cost_amount_24h=cost_amount_24h,

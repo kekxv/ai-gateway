@@ -412,6 +412,7 @@ describe('供应商与协议管理', () => {
           protocol: 'openai',
           base_url: 'http://ollama:11434/v1',
           websocket_url: null,
+          responses_websocket_url: null,
           supports_responses: true,
           enabled: true,
         },

@@ -124,6 +124,7 @@ class ProviderProtocol(Base):
     )
     base_url: Mapped[str] = mapped_column(String(512))
     websocket_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    responses_websocket_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     extra_headers_encrypted: Mapped[bytes | None] = mapped_column(LONGBLOB, nullable=True)
     supports_responses: Mapped[bool] = mapped_column(
         Boolean,
@@ -176,6 +177,8 @@ class Model(Base):
         default=Decimal("0"),
         server_default=text("0.00000000"),
     )
+    cache_write_30m_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(20, 8))
+    cache_write_12h_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(20, 8))
     price_multiplier: Mapped[Decimal] = mapped_column(
         Numeric(4, 2),
         default=Decimal("1.00"),
@@ -261,6 +264,8 @@ class ModelPriceTier(Base):
     output_price_per_million: Mapped[Decimal] = mapped_column(Numeric(20, 8))
     cache_read_price_per_million: Mapped[Decimal] = mapped_column(Numeric(20, 8))
     cache_write_price_per_million: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    cache_write_30m_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(20, 8))
+    cache_write_12h_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(20, 8))
 
     model: Mapped[Model] = relationship(back_populates="price_tiers")
 
@@ -279,6 +284,8 @@ class ModelTimePriceRule(Base):
     output_price_per_million: Mapped[Decimal] = mapped_column(Numeric(20, 8))
     cache_read_price_per_million: Mapped[Decimal] = mapped_column(Numeric(20, 8))
     cache_write_price_per_million: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    cache_write_30m_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(20, 8))
+    cache_write_12h_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(20, 8))
 
     model: Mapped[Model] = relationship(back_populates="time_price_rules")
 
@@ -320,6 +327,9 @@ class ModelRoute(Base):
     upstream_model: Mapped[str] = mapped_column(String(255))
     weight: Mapped[int] = mapped_column(Integer, default=100, server_default=text("100"))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
+    manually_disabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("0"), nullable=False
+    )
     source: Mapped[RouteSource] = mapped_column(
         Enum(RouteSource, name="route_source", values_callable=enum_values),
         default=RouteSource.MANUAL,

@@ -6,11 +6,11 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai_gateway.auth.api_key import ApiKeyPrincipal
-from ai_gateway.catalog.repository import CatalogRepository
+from ai_gateway.catalog.repository import CatalogRepository, ModelNotFound
 from ai_gateway.catalog.schemas import ResolvedModel
 from ai_gateway.core.enums import ApiKeyScope, Protocol, RouteRuntimeState
 from ai_gateway.db.models import Model, ModelAlias, ModelRoute, Provider, ProviderProtocol
@@ -184,6 +184,43 @@ async def test_shared_alias_weights_routes_across_all_target_models(
         model_b_count += selected.model_id == route_b.model_id
 
     assert 0.70 <= model_b_count / 400 <= 0.80
+
+
+async def test_disabled_alias_is_not_resolved_while_canonical_name_stays_available(
+    session: AsyncSession,
+) -> None:
+    model = Model(
+        canonical_name="canonical-disabled-alias",
+        display_name="Canonical",
+        aliases=[ModelAlias(alias="temporarily-disabled-alias", enabled=False)],
+    )
+    session.add(model)
+    await session.flush()
+
+    with pytest.raises(ModelNotFound):
+        await CatalogRepository(session).resolve_model("temporarily-disabled-alias")
+
+    resolved = await CatalogRepository(session).resolve_model("canonical-disabled-alias")
+    assert resolved.model_id == model.id
+
+
+async def test_disabling_one_shared_alias_or_route_still_allows_other_enabled_target(
+    session: AsyncSession,
+) -> None:
+    resolved, route_a, route_b = await _add_shared_alias_routes(session)
+    # The same alias can deliberately target multiple models. Disabling one
+    # model's alias association does not disable the other association.
+    route_a.model.aliases[0].enabled = False
+    route_a.enabled = False
+    await session.flush()
+
+    remaining = await CatalogRepository(session).resolve_model("shared-chat")
+    assert remaining.model_ids == (route_b.model_id,)
+    selected = await Router(session, rng=random.Random(20261208)).select_route(
+        remaining, principal(), Protocol.OPENAI
+    )
+    assert selected.route_id == route_b.id
+    assert route_a.enabled is False
 
 
 async def test_router_selects_lowest_cost_before_applying_route_weight(
@@ -606,3 +643,33 @@ async def test_no_route_diagnostics_report_multiple_independent_filters(
     assert error.value.removed_by_health is True
     assert "provider-combined-filters" not in str(error.value)
     assert "https://" not in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_responses_websocket_requires_its_own_url_and_capability(
+    session: AsyncSession,
+) -> None:
+    model, route = await _add_route(session, suffix="responses-websocket")
+    protocol = await session.scalar(
+        select(ProviderProtocol).where(ProviderProtocol.provider_id == route.provider_id)
+    )
+    assert protocol is not None
+    protocol.websocket_url = "wss://provider.invalid/realtime"
+    await session.flush()
+    with pytest.raises(NoRouteAvailable) as rejected:
+        await Router(session).select_route(
+            model, principal(), Protocol.OPENAI, require_responses_websocket=True
+        )
+    assert rejected.value.removed_by_transport
+    protocol.responses_websocket_url = "wss://provider.invalid/v1/responses"
+    await session.flush()
+    selected = await Router(session).select_route(
+        model, principal(), Protocol.OPENAI, require_responses_websocket=True
+    )
+    assert selected.responses_websocket_url == protocol.responses_websocket_url
+    protocol.supports_responses = False
+    await session.flush()
+    with pytest.raises(NoRouteAvailable):
+        await Router(session).select_route(
+            model, principal(), Protocol.OPENAI, require_responses_websocket=True
+        )

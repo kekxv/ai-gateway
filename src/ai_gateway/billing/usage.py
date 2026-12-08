@@ -39,7 +39,24 @@ def extract_native_openai_usage(
         if not _has_fields(usage, "input_tokens", "output_tokens"):
             return None
         total_input = nonnegative_int(usage["input_tokens"], "usage.input_tokens")
+        details = _mapping(usage.get("input_tokens_details")) or {}
         cache_read, cache_write = _openai_cache_tokens(usage, "input_tokens_details")
+        cache_write_details = _mapping(details.get("cache_write_tokens_details"))
+        write_30m = write_12h = 0
+        if cache_write_details is not None:
+            field = "usage.input_tokens_details.cache_write_tokens_details"
+            write_30m = nonnegative_int(
+                cache_write_details.get("ttl_30m_tokens", 0), f"{field}.ttl_30m_tokens"
+            )
+            write_12h = nonnegative_int(
+                cache_write_details.get("ttl_12h_tokens", 0), f"{field}.ttl_12h_tokens"
+            )
+            detailed_total = write_30m + write_12h
+            if "cache_write_tokens" in details and cache_write != detailed_total:
+                raise UnsupportedFeatureError(
+                    field, "cache write lifetime counts disagree with total"
+                )
+            cache_write = detailed_total
         return CanonicalUsage(
             input_tokens=_exclusive_input(
                 total_input,
@@ -50,6 +67,8 @@ def extract_native_openai_usage(
             output_tokens=nonnegative_int(usage["output_tokens"], "usage.output_tokens"),
             cache_read_tokens=cache_read,
             cache_write_tokens=cache_write,
+            cache_write_tokens_30m=write_30m,
+            cache_write_tokens_12h=write_12h,
         )
     if operation == "embeddings":
         if "prompt_tokens" not in usage:

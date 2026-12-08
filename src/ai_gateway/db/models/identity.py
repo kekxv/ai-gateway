@@ -79,6 +79,14 @@ class AuthRateLimit(Base):
     request_count: Mapped[int] = mapped_column(Integer)
 
 
+class RefreshTokenUse(Base):
+    __tablename__ = "refresh_token_uses"
+
+    token_hash: Mapped[bytes] = mapped_column(BINARY(32), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    expires_at: Mapped[datetime] = mapped_column(DATETIME_FSP6, index=True)
+
+
 class ApiKey(Base):
     __tablename__ = "api_keys"
 

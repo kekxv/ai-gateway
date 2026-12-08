@@ -60,10 +60,22 @@ HomepageUrl = Annotated[
     StringConstraints(strip_whitespace=True, min_length=1, max_length=512),
     AfterValidator(validate_homepage_url),
 ]
+
+
+def validate_responses_websocket_url(value: str) -> str:
+    parsed = urlsplit(value)
+    if parsed.scheme not in {"ws", "wss"} or not parsed.hostname:
+        raise ValueError("Responses WebSocket URL must use ws:// or wss://")
+    if parsed.username is not None or parsed.password is not None or parsed.fragment:
+        raise ValueError("Responses WebSocket URL cannot contain credentials or fragments")
+    return value
+
+
 WebsocketUrl = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=2048),
 ]
+ResponsesWebsocketUrl = Annotated[WebsocketUrl, AfterValidator(validate_responses_websocket_url)]
 JsonObject = dict[str, JsonValue]
 ProviderCredentialObject = Annotated[JsonObject, AfterValidator(validate_provider_credential)]
 Price = Annotated[Decimal, Field(ge=0, max_digits=20, decimal_places=8)]
@@ -105,9 +117,16 @@ class ProviderProtocolInput(BaseModel):
     protocol: Protocol
     base_url: BaseUrl
     websocket_url: WebsocketUrl | None = None
+    responses_websocket_url: ResponsesWebsocketUrl | None = None
     extra_headers: JsonObject | None = None
     supports_responses: bool = True
     enabled: bool = True
+
+    @model_validator(mode="after")
+    def validate_responses_protocol(self) -> ProviderProtocolInput:
+        if self.responses_websocket_url is not None and self.protocol is not Protocol.OPENAI:
+            raise ValueError("Responses WebSocket URL is only available for OpenAI protocols")
+        return self
 
 
 class ProviderCreate(BaseModel):
@@ -163,6 +182,7 @@ class ProviderProtocolResponse(BaseModel):
     protocol: Protocol
     base_url: str
     websocket_url: str | None
+    responses_websocket_url: str | None
     has_extra_headers: bool
     supports_responses: bool
     enabled: bool
@@ -350,6 +370,8 @@ class ModelPriceTierInput(BaseModel):
     output_price_per_million: Price
     cache_read_price_per_million: Price = Decimal("0")
     cache_write_price_per_million: Price = Decimal("0")
+    cache_write_30m_price_per_million: Price | None = None
+    cache_write_12h_price_per_million: Price | None = None
 
 
 class ModelPriceTierResponse(ModelPriceTierInput):
@@ -367,6 +389,8 @@ class ModelTimePriceRuleInput(BaseModel):
     output_price_per_million: Price
     cache_read_price_per_million: Price = Decimal("0")
     cache_write_price_per_million: Price = Decimal("0")
+    cache_write_30m_price_per_million: Price | None = None
+    cache_write_12h_price_per_million: Price | None = None
 
     @model_validator(mode="after")
     def validate_time_range_and_weekdays(self) -> ModelTimePriceRuleInput:
@@ -392,6 +416,10 @@ class PublicModelPriceTierResponse(BaseModel):
     cache_read_price_per_million_max: Decimal
     cache_write_price_per_million_min: Decimal
     cache_write_price_per_million_max: Decimal
+    cache_write_30m_price_per_million_min: Decimal
+    cache_write_30m_price_per_million_max: Decimal
+    cache_write_12h_price_per_million_min: Decimal
+    cache_write_12h_price_per_million_max: Decimal
 
 
 class ModelCreate(BaseModel):
@@ -408,6 +436,8 @@ class ModelCreate(BaseModel):
     output_price_per_million: Price = Decimal("0")
     cache_read_price_per_million: Price = Decimal("0")
     cache_write_price_per_million: Price = Decimal("0")
+    cache_write_30m_price_per_million: Price | None = None
+    cache_write_12h_price_per_million: Price | None = None
     enabled: bool = True
     aliases: list[AliasInput] = Field(default_factory=list)
     routing_strategy: RoutingStrategy = "weighted_random"
@@ -441,6 +471,8 @@ class ModelUpdate(BaseModel):
     output_price_per_million: Price | None = None
     cache_read_price_per_million: Price | None = None
     cache_write_price_per_million: Price | None = None
+    cache_write_30m_price_per_million: Price | None = None
+    cache_write_12h_price_per_million: Price | None = None
     enabled: bool | None = None
     aliases: list[AliasInput] | None = None
     routing_strategy: RoutingStrategy | None = None
@@ -481,6 +513,8 @@ class ModelResponse(BaseModel):
     output_price_per_million: Decimal
     cache_read_price_per_million: Decimal
     cache_write_price_per_million: Decimal
+    cache_write_30m_price_per_million: Decimal | None = None
+    cache_write_12h_price_per_million: Decimal | None = None
     enabled: bool
     aliases: list[ModelAliasResponse]
     routing_strategy: RoutingStrategy
@@ -504,6 +538,8 @@ class UserModelResponse(BaseModel):
     output_price_per_million: Decimal
     cache_read_price_per_million: Decimal
     cache_write_price_per_million: Decimal
+    cache_write_30m_price_per_million: Decimal
+    cache_write_12h_price_per_million: Decimal
     price_multiplier: Decimal
     enabled: bool
     aliases: list[ModelAliasResponse]

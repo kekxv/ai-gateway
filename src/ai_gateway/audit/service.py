@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ai_gateway.audit.codec import DEFAULT_AUDIT_BODY_LIMIT_BYTES, gzip_json
 from ai_gateway.audit.redaction import redact_headers, redact_json
 from ai_gateway.core.config import get_settings
-from ai_gateway.core.enums import Protocol, RequestStatus, UsageSource
+from ai_gateway.core.enums import Protocol, RequestStatus, SessionAffinityStatus, UsageSource
 from ai_gateway.db.models import RequestLog, RequestLogDetail
 from ai_gateway.db.session import get_session_factory
 from ai_gateway.transport.sse import SSEDecoder
@@ -51,6 +51,7 @@ class RequestContext:
     resolved_model: str | None = None
     headers: Mapping[str, str] = field(default_factory=dict)
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    session_affinity_status: SessionAffinityStatus | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +72,8 @@ class RequestResult:
     headers: Mapping[str, str] = field(default_factory=dict)
     body: Any | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    cache_write_tokens_30m: int = 0
+    cache_write_tokens_12h: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +96,8 @@ class RequestFailure:
     headers: Mapping[str, str] = field(default_factory=dict)
     body: Any | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    cache_write_tokens_30m: int = 0
+    cache_write_tokens_12h: int = 0
 
 
 class AuditService:
@@ -135,6 +140,7 @@ class AuditService:
                         inbound_protocol=context.inbound_protocol,
                         transport=context.transport,
                         stream=context.stream,
+                        session_affinity_status=context.session_affinity_status,
                         status=RequestStatus.STARTED,
                     )
                 )
@@ -162,6 +168,8 @@ class AuditService:
             completion_tokens=result.completion_tokens,
             cache_read_tokens=result.cache_read_tokens,
             cache_write_tokens=result.cache_write_tokens,
+            cache_write_tokens_30m=result.cache_write_tokens_30m,
+            cache_write_tokens_12h=result.cache_write_tokens_12h,
             usage_source=result.usage_source,
             cost=result.cost,
             cost_amount=result.cost_amount,
@@ -190,6 +198,8 @@ class AuditService:
             completion_tokens=failure.completion_tokens,
             cache_read_tokens=failure.cache_read_tokens,
             cache_write_tokens=failure.cache_write_tokens,
+            cache_write_tokens_30m=failure.cache_write_tokens_30m,
+            cache_write_tokens_12h=failure.cache_write_tokens_12h,
             usage_source=failure.usage_source,
             cost=failure.cost,
             cost_amount=failure.cost_amount,
@@ -214,6 +224,8 @@ class AuditService:
         completion_tokens: int,
         cache_read_tokens: int,
         cache_write_tokens: int,
+        cache_write_tokens_30m: int,
+        cache_write_tokens_12h: int,
         usage_source: UsageSource | None,
         cost: Decimal,
         cost_amount: Decimal,
@@ -231,6 +243,8 @@ class AuditService:
                 "output_tokens": completion_tokens,
                 "cache_read_tokens": cache_read_tokens,
                 "cache_write_tokens": cache_write_tokens,
+                "cache_write_tokens_30m": cache_write_tokens_30m,
+                "cache_write_tokens_12h": cache_write_tokens_12h,
                 "source": usage_source.value if usage_source is not None else None,
             }
             response_detail_gzip = None
@@ -253,6 +267,8 @@ class AuditService:
                         completion_tokens=completion_tokens,
                         cache_read_tokens=cache_read_tokens,
                         cache_write_tokens=cache_write_tokens,
+                        cache_write_tokens_30m=cache_write_tokens_30m,
+                        cache_write_tokens_12h=cache_write_tokens_12h,
                         usage_source=usage_source,
                         cost=cost,
                         cost_amount=cost_amount,

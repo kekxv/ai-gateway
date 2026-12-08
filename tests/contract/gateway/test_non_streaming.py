@@ -649,11 +649,12 @@ async def test_codex_session_rebinds_after_failover_and_stays_on_replacement(
     upstream_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     affinity = FakeAffinityStore(provider_id=old_route.provider_id)
     router = FakeRouter([old_route, replacement_route])
+    audit = FakeAudit()
     service = GatewayService(
         session=session,
         settings=settings,
         billing_service=FakeBilling(),  # type: ignore[arg-type]
-        audit_service=FakeAudit(),  # type: ignore[arg-type]
+        audit_service=audit,  # type: ignore[arg-type]
         http_client_factory=FakeHttpClients(upstream_client),
         router_factory=lambda _: router,
         affinity_store=affinity,
@@ -681,6 +682,80 @@ async def test_codex_session_rebinds_after_failover_and_stays_on_replacement(
     ]
     assert [provider_id for _, _, provider_id in affinity.binds] == [283, 283]
     assert router.preferred_provider_ids == [282, 282, 283]
+    assert audit.started is not None
+    assert audit.started.metadata["session_affinity"] == "matched"
+
+
+async def test_repeated_requests_with_same_session_id_keep_the_bound_provider(
+    session: AsyncSession,
+) -> None:
+    settings = _settings()
+    model = await _catalog(session)
+    encrypted = encrypt_secret("{}", settings=settings)
+    bound_route = RouteCandidate(
+        route_id=184,
+        model_id=model.id,
+        provider_id=284,
+        provider_protocol_id=384,
+        protocol=Protocol.OPENAI,
+        base_url="https://bound-session.example/v1",
+        websocket_url=None,
+        upstream_model="bound-native",
+        weight=100,
+        provider_credential_encrypted=encrypted,
+    )
+    alternate_route = RouteCandidate(
+        route_id=185,
+        model_id=model.id,
+        provider_id=285,
+        provider_protocol_id=385,
+        protocol=Protocol.OPENAI,
+        base_url="https://alternate-session.example/v1",
+        websocket_url=None,
+        upstream_model="alternate-native",
+        weight=100,
+        provider_credential_encrypted=encrypted,
+    )
+    seen_hosts: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen_hosts.append(request.url.host)
+        return httpx.Response(200, json=_response(Protocol.OPENAI, "bound-native"))
+
+    upstream_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    affinity = FakeAffinityStore(provider_id=bound_route.provider_id)
+    router = FakeRouter([alternate_route, bound_route])
+    audit = FakeAudit()
+    service = GatewayService(
+        session=session,
+        settings=settings,
+        billing_service=FakeBilling(),  # type: ignore[arg-type]
+        audit_service=audit,  # type: ignore[arg-type]
+        http_client_factory=FakeHttpClients(upstream_client),
+        router_factory=lambda _: router,
+        affinity_store=affinity,
+    )
+    path, body = _request(Protocol.OPENAI, model.aliases[0].alias)
+    body["prompt_cache_key"] = "codex-conversation-42"
+    session_id = "codex-session-42"
+    async with AsyncClient(
+        transport=ASGITransport(app=_app(service)),
+        base_url="http://test",
+        headers={
+            "authorization": f"Bearer {RAW_KEY}",
+            "x-session-id": session_id,
+        },
+    ) as client:
+        responses = [await client.post(path, json=body) for _ in range(5)]
+    await upstream_client.aclose()
+
+    assert all(response.status_code == 200 for response in responses)
+    assert seen_hosts == ["bound-session.example"] * 5
+    assert router.preferred_provider_ids == [bound_route.provider_id] * 5
+    assert len({affinity.resolves[index][1] for index in range(5)}) == 1
+    assert all(provider_id == bound_route.provider_id for _, _, provider_id in affinity.binds)
+    assert audit.started is not None
+    assert audit.started.session_affinity_status.value == "matched"
 
 
 async def test_affinity_store_failures_do_not_fail_successful_request(
@@ -878,6 +953,7 @@ async def test_shared_alias_selected_model_controls_http_lifecycle_and_retries(
     assert audit.started.metadata == {
         "requested_model": alias,
         "canonical_model": model_b.canonical_name,
+        "session_affinity": "no_affinity_key",
     }
 
 

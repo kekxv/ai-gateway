@@ -145,3 +145,43 @@ def test_native_responses_terminal_event_supplies_usage_and_completion() -> None
     assert context.provider_usage_complete is True
     assert context.observed_usage == CanonicalUsage(8, 3)
     assert context.estimated_output_tokens == 2
+
+
+def test_native_responses_final_usage_keeps_lifetime_breakdown() -> None:
+    context = GatewayContext(
+        Protocol.OPENAI,
+        Protocol.OPENAI,
+        endpoint_path="/v1/responses",
+        openai_operation="responses",
+        native_openai_passthrough=True,
+    )
+    for event_type, details, output in (
+        ("response.in_progress", {"cache_write_tokens": 10}, 0),
+        (
+            "response.completed",
+            {"cache_write_tokens_details": {"ttl_30m_tokens": 3, "ttl_12h_tokens": 7}},
+            15,
+        ),
+    ):
+        context.observe_passthrough(
+            SSEEvent(
+                data=orjson.dumps(
+                    {
+                        "type": event_type,
+                        "response": {
+                            "id": "resp_123",
+                            "usage": {
+                                "input_tokens": 12,
+                                "output_tokens": output,
+                                "input_tokens_details": details,
+                            },
+                        },
+                    }
+                ),
+                raw=b"",
+            )
+        )
+        assert context.observed_usage is not None
+        assert context.estimated_usage().cache_write_tokens == 10
+
+    assert context.observed_usage == CanonicalUsage(2, 15, 0, 10, 3, 7)

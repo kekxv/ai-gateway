@@ -331,6 +331,8 @@ async function copyToClipboard(text: string, field: string): Promise<void> {
                 <dt class="price-metric__label">缓存写入</dt>
                 <dd class="price-metric__value">{{ formatPriceRange(tier.cache_write_price_per_million_min, tier.cache_write_price_per_million_max) }}</dd>
               </div>
+              <div class="price-metric"><dt class="price-metric__label">缓存写入（30 分钟）</dt><dd class="price-metric__value">{{ tier.cache_write_30m_price_per_million_min == null || tier.cache_write_30m_price_per_million_max == null ? '未提供' : formatPriceRange(tier.cache_write_30m_price_per_million_min, tier.cache_write_30m_price_per_million_max) }}</dd></div>
+              <div class="price-metric"><dt class="price-metric__label">缓存写入（12 小时）</dt><dd class="price-metric__value">{{ tier.cache_write_12h_price_per_million_min == null || tier.cache_write_12h_price_per_million_max == null ? '未提供' : formatPriceRange(tier.cache_write_12h_price_per_million_min, tier.cache_write_12h_price_per_million_max) }}</dd></div>
             </dl>
           </div>
         </div>
@@ -362,6 +364,8 @@ async function copyToClipboard(text: string, field: string): Promise<void> {
                 <dt class="price-metric__label">缓存写入</dt>
                 <dd class="price-metric__value">{{ formatMoney(tier.cache_write_price_per_million) }}</dd>
               </div>
+              <div class="price-metric"><dt class="price-metric__label">缓存写入（30 分钟）</dt><dd class="price-metric__value">{{ tier.cache_write_30m_price_per_million == null ? `自动（${formatMoney(tier.input_price_per_million)} × 1.25）` : formatMoney(tier.cache_write_30m_price_per_million) }}</dd></div>
+              <div class="price-metric"><dt class="price-metric__label">缓存写入（12 小时）</dt><dd class="price-metric__value">{{ tier.cache_write_12h_price_per_million == null ? `自动（${formatMoney(tier.input_price_per_million)} × 2.5）` : formatMoney(tier.cache_write_12h_price_per_million) }}</dd></div>
             </dl>
           </div>
         </div>
@@ -382,6 +386,8 @@ async function copyToClipboard(text: string, field: string): Promise<void> {
             <span class="label">缓存写入价格：</span>
             <span class="value">{{ formatMoney(model.cache_write_price_per_million) }}</span>
           </div>
+          <div class="info-item"><span class="label">缓存写入（30 分钟）：</span><span class="value">{{ model.cache_write_30m_price_per_million == null ? `自动（${formatMoney(model.input_price_per_million)} × 1.25）` : formatMoney(model.cache_write_30m_price_per_million) }}</span></div>
+          <div class="info-item"><span class="label">缓存写入（12 小时）：</span><span class="value">{{ model.cache_write_12h_price_per_million == null ? `自动（${formatMoney(model.input_price_per_million)} × 2.5）` : formatMoney(model.cache_write_12h_price_per_million) }}</span></div>
         </div>
       </section>
       <div v-if="readonly !== true && parseFloat(String(model.price_multiplier ?? 1)) !== 1.00" class="model-multiplier">

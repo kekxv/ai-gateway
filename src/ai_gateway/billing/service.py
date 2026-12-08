@@ -20,6 +20,7 @@ from ai_gateway.billing.pricing import MONEY_QUANTUM, PricedModel, calculate_cos
 from ai_gateway.core.enums import LedgerKind, UsageSource
 from ai_gateway.core.errors import GatewayError
 from ai_gateway.db.models import Account, LedgerEntry
+from ai_gateway.protocols.base import validate_usage
 from ai_gateway.protocols.types import CanonicalUsage
 from ai_gateway.routing.sessions import mutation_session_factory_for
 
@@ -135,6 +136,8 @@ class _RecoveredModel:
     output_price_per_million: Decimal
     cache_read_price_per_million: Decimal = Decimal("0")
     cache_write_price_per_million: Decimal = Decimal("0")
+    cache_write_30m_price_per_million: Decimal | None = None
+    cache_write_12h_price_per_million: Decimal | None = None
 
 
 class BillingService:
@@ -266,6 +269,7 @@ class BillingService:
                         "output_price_per_million": str(model.output_price_per_million),
                         "cache_read_price_per_million": str(_cache_read_price(model)),
                         "cache_write_price_per_million": str(_cache_write_price(model)),
+                        **_cache_lifetime_price_metadata(model),
                         "reserved_amount": str(reserved_amount),
                         "model_multiplier": str(model_mult),
                         "public_multiplier": str(public_mult),
@@ -449,6 +453,10 @@ class BillingService:
                         usage_metadata.update(
                             input_tokens=usage.input_tokens,
                             output_tokens=usage.output_tokens,
+                            cache_read_tokens=usage.cache_read_tokens,
+                            cache_write_tokens=usage.cache_write_tokens,
+                            cache_write_tokens_30m=usage.cache_write_tokens_30m,
+                            cache_write_tokens_12h=usage.cache_write_tokens_12h,
                         )
                     if usage_source is not None:
                         usage_metadata["usage_source"] = usage_source.value
@@ -717,6 +725,12 @@ class BillingService:
                     ),
                     cache_write_price_per_million=_cache_price_or_zero(
                         reservation.metadata_json.get("cache_write_price_per_million")
+                    ),
+                    cache_write_30m_price_per_million=_optional_cache_price(
+                        reservation.metadata_json.get("cache_write_30m_price_per_million")
+                    ),
+                    cache_write_12h_price_per_million=_optional_cache_price(
+                        reservation.metadata_json.get("cache_write_12h_price_per_million")
                     ),
                 )
                 await session.flush()
@@ -1091,6 +1105,7 @@ def _recovery_metadata(
     *,
     version: int | None = None,
 ) -> dict[str, Any]:
+    validate_usage(recovery.usage)
     expires_at = recovery.expires_at
     if expires_at.tzinfo is not None:
         expires_at = expires_at.astimezone(UTC).replace(tzinfo=None)
@@ -1109,6 +1124,8 @@ def _recovery_metadata(
         "recovery_output_tokens": recovery.usage.output_tokens,
         "recovery_cache_read_tokens": recovery.usage.cache_read_tokens,
         "recovery_cache_write_tokens": recovery.usage.cache_write_tokens,
+        "recovery_cache_write_tokens_30m": recovery.usage.cache_write_tokens_30m,
+        "recovery_cache_write_tokens_12h": recovery.usage.cache_write_tokens_12h,
         "recovery_usage_source": recovery.usage_source.value,
         "recovery_expires_at": expires_at.isoformat(timespec="microseconds"),
     }
@@ -1136,6 +1153,8 @@ def _reservation_recovery(metadata: dict[str, Any]) -> ReservationRecovery | Non
         output_tokens = int(metadata["recovery_output_tokens"])
         cache_read_tokens = int(metadata.get("recovery_cache_read_tokens", 0))
         cache_write_tokens = int(metadata.get("recovery_cache_write_tokens", 0))
+        cache_write_tokens_30m = int(metadata.get("recovery_cache_write_tokens_30m", 0))
+        cache_write_tokens_12h = int(metadata.get("recovery_cache_write_tokens_12h", 0))
         usage_source = UsageSource(str(metadata["recovery_usage_source"]))
         expires_at = datetime.fromisoformat(str(metadata["recovery_expires_at"]))
         version = int(metadata.get("recovery_version", 0))
@@ -1150,6 +1169,9 @@ def _reservation_recovery(metadata: dict[str, Any]) -> ReservationRecovery | Non
         or output_tokens < 0
         or cache_read_tokens < 0
         or cache_write_tokens < 0
+        or cache_write_tokens_30m < 0
+        or cache_write_tokens_12h < 0
+        or cache_write_tokens_30m + cache_write_tokens_12h > cache_write_tokens
         or version < 0
         or (cost is not None and cost < 0)
         or (cost_amount is not None and cost_amount < 0)
@@ -1159,7 +1181,14 @@ def _reservation_recovery(metadata: dict[str, Any]) -> ReservationRecovery | Non
         expires_at = expires_at.astimezone(UTC).replace(tzinfo=None)
     return ReservationRecovery(
         settlement_key=settlement_key,
-        usage=CanonicalUsage(input_tokens, output_tokens, cache_read_tokens, cache_write_tokens),
+        usage=CanonicalUsage(
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            cache_write_tokens_30m,
+            cache_write_tokens_12h,
+        ),
         usage_source=usage_source,
         expires_at=expires_at,
         cost=cost,
@@ -1190,6 +1219,7 @@ def _reservation_fingerprint(
             "output_price_per_million": str(model.output_price_per_million),
             "cache_read_price_per_million": str(_cache_read_price(model)),
             "cache_write_price_per_million": str(_cache_write_price(model)),
+            **_cache_lifetime_price_metadata(model),
             "estimated_input_tokens": estimated_input_tokens,
             "max_output_tokens": max_output_tokens,
             "reserved_amount": str(reserved_amount),
@@ -1217,6 +1247,15 @@ def _settlement_fingerprint(
             "cache_read_tokens": usage.cache_read_tokens if usage is not None else None,
             "cache_write_tokens": usage.cache_write_tokens if usage is not None else None,
             "usage_source": usage_source.value if usage_source is not None else None,
+            **(
+                {
+                    "cache_write_tokens_30m": usage.cache_write_tokens_30m,
+                    "cache_write_tokens_12h": usage.cache_write_tokens_12h,
+                }
+                if usage is not None
+                and (usage.cache_write_tokens_30m or usage.cache_write_tokens_12h)
+                else {}
+            ),
         }
     )
 
@@ -1233,6 +1272,20 @@ def _cache_price_or_zero(value: object) -> Decimal:
     if value is None or value == "None":
         return Decimal("0")
     return Decimal(str(value))
+
+
+def _optional_cache_price(value: object) -> Decimal | None:
+    return None if value is None else Decimal(str(value))
+
+
+def _cache_lifetime_price_metadata(model: PricedModel) -> dict[str, str]:
+    prices: dict[str, str] = {}
+    for lifetime in ("30m", "12h"):
+        key = f"cache_write_{lifetime}_price_per_million"
+        value = getattr(model, key, None)
+        if value is not None:
+            prices[key] = str(value)
+    return prices
 
 
 def _cache_read_price(model: PricedModel) -> Decimal:

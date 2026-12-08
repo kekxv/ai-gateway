@@ -52,6 +52,7 @@ const firstLog: RequestLogSummary = {
   outbound_protocol: 'openai',
   transport: 'http',
   stream: true,
+  session_affinity_status: 'matched',
   status: 'failed',
   http_status: 502,
   prompt_tokens: 1234,
@@ -184,6 +185,7 @@ const userLog: UserRequestLogSummary = {
   outbound_protocol: firstLog.outbound_protocol,
   transport: firstLog.transport,
   stream: firstLog.stream,
+  session_affinity_status: firstLog.session_affinity_status,
   status: firstLog.status,
   http_status: firstLog.http_status,
   prompt_tokens: firstLog.prompt_tokens,
@@ -451,9 +453,10 @@ describe('请求日志搜索与详情检查', () => {
     expect(row.text()).toContain('流式')
     expect(row.text()).toContain('失败')
     expect(row.text()).toContain('HTTP 502')
+    expect(row.text()).toContain('会话路由：命中原供应商')
     expect(row.text()).toContain(`¥${firstLog.cost}`)
     expect(row.text()).toContain('1234 / 56')
-    expect(row.text()).toContain('缓存 789 / 123')
+    expect(row.text()).toContain('缓存读 789 · 写入 123')
     wrapper.unmount()
   })
 

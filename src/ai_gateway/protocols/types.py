@@ -113,6 +113,8 @@ class CanonicalUsage:
     output_tokens: int
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    cache_write_tokens_30m: int = 0
+    cache_write_tokens_12h: int = 0
 
 
 @dataclass(frozen=True, slots=True)

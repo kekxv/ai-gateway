@@ -15,12 +15,22 @@ from ai_gateway.routing.sessions import MutationSessionFactory, mutation_session
 
 _SESSION_HEADERS = (
     "x-claude-code-session-id",
+    "x-codex-session-id",
+    "x-openai-session-id",
+    "x-session-id",
+    "x-conversation-id",
     "session-id",
     "thread-id",
     "x-opencode-session",
     "x-deepseek-harness-session-id",
 )
-_SESSION_BODY_FIELDS = ("prompt_cache_key", "conversation")
+_SESSION_BODY_FIELDS = (
+    "prompt_cache_key",
+    "session_id",
+    "thread_id",
+    "conversation_id",
+    "conversation",
+)
 _SUPPORTED_CLIENT_MARKERS = ("claude", "codex", "opencode", "pi-coding-agent")
 Clock = Callable[[], datetime]
 
@@ -137,6 +147,13 @@ def _native_session_identifier(
 
     for name in _SESSION_BODY_FIELDS:
         if identifier := _normalized_identifier(payload.get(name)):
+            return identifier
+
+    metadata = payload.get("metadata")
+    if isinstance(metadata, Mapping):
+        if identifier := _normalized_identifier(metadata.get("session_id")):
+            return identifier
+        if identifier := _normalized_identifier(metadata.get("thread_id")):
             return identifier
 
     metadata = headers.get("x-codex-turn-metadata")

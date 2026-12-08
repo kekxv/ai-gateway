@@ -171,6 +171,7 @@ async def test_admin_exports_deterministic_redacted_catalog_bundle(
                         "upstream_model": "upstream-model-a",
                         "weight": 321,
                         "enabled": False,
+                        "manually_disabled": False,
                     }
                 ],
                 "price_tiers": [],
@@ -931,3 +932,47 @@ async def test_catalog_import_rejects_incomplete_balance_configuration(
 
     assert rejected.status_code == 422, rejected.json()
     assert rejected.json()["detail"]["code"] == "catalog_import_invalid"
+
+
+async def test_responses_url_and_lifetime_prices_survive_catalog_import_export(
+    admin_client: AsyncClient,
+) -> None:
+    bundle = _import_bundle()
+    protocol = bundle["providers"][0]["protocols"][0]
+    protocol["responses_websocket_url"] = "wss://import-provider.example/v1/responses"
+    protocol["supports_responses"] = True
+    model = bundle["models"][0]
+    model["routes"][0]["enabled"] = False
+    model["routes"][0]["manually_disabled"] = True
+    model["cache_write_30m_price_per_million"] = 0
+    model["cache_write_12h_price_per_million"] = 5
+    model["price_tiers"] = [
+        {
+            "max_input_tokens": None,
+            "input_price_per_million": 2,
+            "output_price_per_million": 3,
+            "cache_write_30m_price_per_million": 0,
+            "cache_write_12h_price_per_million": 5,
+        }
+    ]
+    imported = await admin_client.post("/admin/configuration/import", json=bundle)
+    assert imported.status_code == 200, imported.text
+    exported = (await admin_client.get("/admin/configuration/export")).json()
+    actual_model = next(
+        item for item in exported["models"] if item["canonical_name"] == model["canonical_name"]
+    )
+    assert actual_model["cache_write_30m_price_per_million"] == 0
+    assert actual_model["cache_write_12h_price_per_million"] == 5
+    assert actual_model["routes"][0]["enabled"] is False
+    assert actual_model["routes"][0]["manually_disabled"] is True
+    assert actual_model["price_tiers"][0]["cache_write_30m_price_per_million"] == 0
+    actual_provider = next(
+        item for item in exported["providers"] if item["name"] == "import-provider"
+    )
+    actual_protocol = next(
+        item for item in actual_provider["protocols"] if item["protocol"] == "openai"
+    )
+    assert actual_protocol["responses_websocket_url"] == protocol["responses_websocket_url"]
+    second = await admin_client.post("/admin/configuration/import", json=exported)
+    assert second.status_code == 200, second.text
+    assert (await admin_client.get("/admin/configuration/export")).json() == exported

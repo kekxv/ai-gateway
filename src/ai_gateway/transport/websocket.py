@@ -241,6 +241,7 @@ async def relay_websocket(
     *,
     settings: Settings | None = None,
     query_string: str = "",
+    responses: bool = False,
     observe_frame: FrameObserver | None = None,
     commit_frame: FrameCommitter | None = None,
     on_interval: IntervalCallback | None = None,
@@ -366,6 +367,7 @@ async def relay_websocket(
                 initial_request,
                 route.protocol,
                 route.upstream_model,
+                responses=responses,
             )
             if not await send_client_frame(initial_request, outbound_initial, task_group):
                 return
@@ -393,7 +395,9 @@ async def relay_websocket(
                 await finish_exception(exc, task_group, upstream_operation=False)
                 return
 
-            outbound = rewrite_initial_request(frame, route.protocol, route.upstream_model)
+            outbound = rewrite_initial_request(
+                frame, route.protocol, route.upstream_model, responses=responses
+            )
             if not await send_client_frame(frame, outbound, task_group):
                 return
 
@@ -497,7 +501,9 @@ def rewrite_upstream_url(base_url: str, query_string: str, upstream_model: str) 
     )
 
 
-def rewrite_initial_request(frame: Frame, protocol: Protocol, upstream_model: str) -> Frame:
+def rewrite_initial_request(
+    frame: Frame, protocol: Protocol, upstream_model: str, *, responses: bool = False
+) -> Frame:
     try:
         payload = orjson.loads(frame)
     except (orjson.JSONDecodeError, UnicodeDecodeError):
@@ -513,7 +519,9 @@ def rewrite_initial_request(frame: Frame, protocol: Protocol, upstream_model: st
             payload = payload.copy()
             payload["session"] = session
             rewritten = True
-        elif isinstance(payload.get("model"), str):
+        elif isinstance(payload.get("model"), str) or (
+            responses and payload.get("type") == "response.create"
+        ):
             payload = payload.copy()
             payload["model"] = upstream_model
             rewritten = True

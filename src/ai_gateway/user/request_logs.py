@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ai_gateway.auth.dependencies import current_user
 from ai_gateway.auth.service import raise_auth_error
 from ai_gateway.core.datetime import UtcDatetime
-from ai_gateway.core.enums import Protocol, RequestStatus, UsageSource
+from ai_gateway.core.enums import Protocol, RequestStatus, SessionAffinityStatus, UsageSource
 from ai_gateway.db.models import ApiKey, Model, RequestLog, User
 from ai_gateway.db.session import get_session
 
@@ -39,12 +39,15 @@ class RequestLogSummary(BaseModel):
     outbound_protocol: Protocol | None
     transport: str
     stream: bool
+    session_affinity_status: SessionAffinityStatus | None
     status: RequestStatus
     http_status: int | None
     prompt_tokens: int
     completion_tokens: int
     cache_read_tokens: int
     cache_write_tokens: int
+    cache_write_tokens_30m: int
+    cache_write_tokens_12h: int
     usage_source: UsageSource | None
     cost: Any
     latency_ms: int | None
@@ -73,12 +76,15 @@ _SUMMARY_COLUMNS = (
     RequestLog.outbound_protocol,
     RequestLog.transport,
     RequestLog.stream,
+    RequestLog.session_affinity_status,
     RequestLog.status,
     RequestLog.http_status,
     RequestLog.prompt_tokens,
     RequestLog.completion_tokens,
     RequestLog.cache_read_tokens,
     RequestLog.cache_write_tokens,
+    RequestLog.cache_write_tokens_30m,
+    RequestLog.cache_write_tokens_12h,
     RequestLog.usage_source,
     RequestLog.cost,
     RequestLog.latency_ms,

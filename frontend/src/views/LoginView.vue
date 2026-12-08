@@ -39,7 +39,7 @@ async function submit(): Promise<void> {
     await auth.login({
       email: email.value.trim(),
       password: password.value,
-      ...(needsTotp.value ? { totp_code: totpCode.value } : {}),
+      ...(totpCode.value ? { totp_code: totpCode.value } : {}),
     })
     const destination = resolveLoginRedirect(route.query.redirect)
     clearSecrets()
@@ -88,15 +88,15 @@ onBeforeUnmount(clearSecrets)
       />
 
       <ElForm label-position="top" @submit.prevent="submit">
-        <ElFormItem label="邮箱">
+        <ElFormItem label="账号">
           <ElInput
             v-model="email"
             data-test="email"
             name="email"
             type="email"
             autocomplete="username"
-            placeholder="请输入邮箱"
-            :disabled="submitting || needsTotp"
+            placeholder="请输入邮箱账号"
+            :disabled="submitting"
             required
           />
         </ElFormItem>
@@ -115,7 +115,7 @@ onBeforeUnmount(clearSecrets)
           />
         </ElFormItem>
 
-        <ElFormItem v-if="needsTotp" label="双重验证验证码">
+        <ElFormItem label="验证码（可选）">
           <ElInput
             ref="totpInput"
             :model-value="totpCode"
@@ -126,10 +126,9 @@ onBeforeUnmount(clearSecrets)
             maxlength="6"
             placeholder="请输入六位验证码"
             :disabled="submitting"
-            required
             @update:model-value="normalizeTotp"
           />
-          <p class="field-help">请打开身份验证器并输入当前六位验证码。</p>
+          <p class="field-help">启用了双重验证的账户请输入身份验证器中的六位验证码。</p>
         </ElFormItem>
 
         <ElButton
@@ -138,7 +137,7 @@ onBeforeUnmount(clearSecrets)
           native-type="submit"
           type="primary"
           :loading="submitting"
-          :disabled="submitting || (needsTotp && totpCode.length !== 6)"
+          :disabled="submitting || (totpCode.length > 0 && totpCode.length !== 6)"
         >
           {{ needsTotp ? '验证并登录' : '登录' }}
         </ElButton>

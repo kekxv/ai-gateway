@@ -41,6 +41,7 @@ interface ProtocolRow {
   id?: number
   protocol: Protocol
   baseUrl: string
+  responsesWebsocketUrl: string
   websocketUrl: string
   extraHeadersText: string
   supportsResponses: boolean
@@ -156,6 +157,7 @@ function newProtocolRow(): ProtocolRow {
     key: nextProtocolKey++,
     protocol: 'openai',
     baseUrl: '',
+    responsesWebsocketUrl: '',
     websocketUrl: '',
     extraHeadersText: '',
     supportsResponses: true,
@@ -216,6 +218,7 @@ function resetForm(): void {
           id: protocol.id,
           protocol: protocol.protocol,
           baseUrl: protocol.base_url,
+          responsesWebsocketUrl: protocol.responses_websocket_url ?? '',
           websocketUrl: protocol.websocket_url ?? '',
           extraHeadersText: '',
           supportsResponses: protocol.supports_responses,
@@ -424,7 +427,7 @@ function buildProxy(protocolPayload: ProviderProtocolInput[]): ProviderProxyInpu
     proxyError.value = '自定义代理鉴权必须是非空的字符串 Header JSON 对象'
     return undefined
   }
-  if (protocolPayload.some((protocol) => protocol.websocket_url !== null)) {
+  if (protocolPayload.some((protocol) => protocol.websocket_url != null || protocol.responses_websocket_url != null)) {
     proxyError.value = '自定义代理鉴权请求头不支持 WebSocket 入口'
     return undefined
   }
@@ -579,6 +582,7 @@ function normalizedProtocol(row: ProtocolRow): ProviderProtocolInput {
     protocol: row.protocol,
     base_url: row.baseUrl.trim(),
     websocket_url: row.websocketUrl.trim() || null,
+    responses_websocket_url: row.protocol === 'openai' ? row.responsesWebsocketUrl.trim() || null : null,
     supports_responses: row.protocol === 'openai' ? row.supportsResponses : true,
     enabled: row.enabled,
   }
@@ -597,6 +601,7 @@ function protocolsChanged(): boolean {
       row.protocol !== original.protocol ||
       row.baseUrl.trim() !== original.base_url ||
       (row.websocketUrl.trim() || null) !== original.websocket_url ||
+      (row.responsesWebsocketUrl.trim() || null) !== (original.responses_websocket_url ?? null) ||
       (row.protocol === 'openai' ? row.supportsResponses : true) !==
         original.supports_responses ||
       row.enabled !== original.enabled ||
@@ -1303,7 +1308,10 @@ function submitForm(): void {
               placeholder="https://api.example.com/v1"
             />
           </ElFormItem>
-          <ElFormItem label="WebSocket 地址（可选）">
+          <ElFormItem v-if="row.protocol === 'openai'" label="Responses WebSocket 地址（可选）">
+            <ElInput v-model="row.responsesWebsocketUrl" :data-test="`protocol-responses-websocket-url-${String(index)}`" placeholder="wss://api.openai.com/v1/responses" />
+          </ElFormItem>
+          <ElFormItem label="Realtime / Live WebSocket 地址（可选）">
             <ElInput
               v-model="row.websocketUrl"
               :data-test="`protocol-websocket-url-${String(index)}`"

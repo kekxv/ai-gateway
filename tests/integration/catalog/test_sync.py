@@ -21,7 +21,11 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import selectinload
 
-from ai_gateway.admin.model_sync import discover_provider_models, sync_provider_models
+from ai_gateway.admin.model_sync import (
+    _apply_discovered_models,
+    discover_provider_models,
+    sync_provider_models,
+)
 from ai_gateway.core.config import Settings, get_settings
 from ai_gateway.core.enums import Protocol, RouteSource
 from ai_gateway.core.security import encrypt_secret, hash_password, issue_access_token
@@ -314,6 +318,36 @@ async def test_sync_does_not_resolve_discovered_model_ids_through_aliases(
     assert provider.last_model_sync_at is not None
     discovery_urls = [url for url in factory.urls if url.endswith("/v1/models")]
     assert discovery_urls == ["https://openai.example/v1/models"] * 2
+
+
+@pytest.mark.asyncio
+async def test_sync_does_not_reenable_an_administrator_disabled_discovered_route(
+    session: AsyncSession,
+    sync_settings: Settings,
+) -> None:
+    provider = _provider(sync_settings, name="sync-manual-route-disable")
+    model = Model(canonical_name="sync-manual-disabled", display_name="Manual disable")
+    route = ModelRoute(
+        model=model,
+        provider=provider,
+        upstream_model="sync-manual-disabled",
+        enabled=False,
+        manually_disabled=True,
+        source=RouteSource.DISCOVERED,
+    )
+    session.add_all((provider, route))
+    await session.flush()
+
+    await _apply_discovered_models(
+        provider.id,
+        discovered_by_protocol={provider.protocols[0].id: [model.canonical_name]},
+        session=session,
+        clock=lambda: datetime.now(UTC).replace(tzinfo=None),
+    )
+    await session.refresh(route)
+
+    assert route.enabled is False
+    assert route.manually_disabled is True
 
 
 @pytest.mark.asyncio

@@ -556,6 +556,8 @@ async def _load_targets(session: AsyncSession, provider_id: int) -> list[_PriceS
                 Model.output_price_per_million,
                 Model.cache_read_price_per_million,
                 Model.cache_write_price_per_million,
+                Model.cache_write_30m_price_per_million,
+                Model.cache_write_12h_price_per_million,
             )
             .join(Model, Model.id == ModelRoute.model_id)
             .where(ModelRoute.provider_id == provider_id)
@@ -572,12 +574,14 @@ async def _load_targets(session: AsyncSession, provider_id: int) -> list[_PriceS
             model_name=str(row.canonical_name),
             upstream_model=str(row.upstream_model),
             has_prices=any(
-                Decimal(str(value)) != 0
+                value is not None and Decimal(str(value)) != 0
                 for value in (
                     row.input_price_per_million,
                     row.output_price_per_million,
                     row.cache_read_price_per_million,
                     row.cache_write_price_per_million,
+                    row.cache_write_30m_price_per_million,
+                    row.cache_write_12h_price_per_million,
                 )
             ),
             has_custom_pricing=int(row.model_id) in custom_ids,

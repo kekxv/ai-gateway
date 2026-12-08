@@ -12,6 +12,8 @@ from ai_gateway.protocols.types import CanonicalUsage
 MONEY_QUANTUM = Decimal("0.00000001")
 TOKENS_PER_MILLION = Decimal("1000000")
 BEIJING_TIMEZONE = "Asia/Shanghai"
+CACHE_WRITE_30M_INPUT_MULTIPLIER = Decimal("1.25")
+CACHE_WRITE_12H_INPUT_MULTIPLIER = Decimal("2.5")
 
 
 class PricedModel(Protocol):
@@ -116,6 +118,8 @@ def calculate_cost(
     output_price: Decimal,
     cache_read_price: Decimal = Decimal("0"),
     cache_write_price: Decimal = Decimal("0"),
+    cache_write_30m_price: Decimal | None = None,
+    cache_write_12h_price: Decimal | None = None,
     usage: CanonicalUsage,
     model_multiplier: Decimal | None = None,
     provider_multiplier: Decimal | None = None,
@@ -131,6 +135,8 @@ def calculate_cost(
     output_price: Decimal | None = None,
     cache_read_price: Decimal | None = None,
     cache_write_price: Decimal | None = None,
+    cache_write_30m_price: Decimal | None = None,
+    cache_write_12h_price: Decimal | None = None,
     model_multiplier: Decimal | None = None,
     provider_multiplier: Decimal | None = None,
     at: datetime | None = None,
@@ -157,6 +163,8 @@ def calculate_cost(
                 output_price,
                 cache_read_price,
                 cache_write_price,
+                cache_write_30m_price,
+                cache_write_12h_price,
             )
         ):
             raise TypeError("provide either model or explicit prices, not both")
@@ -168,10 +176,16 @@ def calculate_cost(
         output_price = selected_price.output_price_per_million
         cache_read_price = getattr(selected_price, "cache_read_price_per_million", Decimal("0"))
         cache_write_price = getattr(selected_price, "cache_write_price_per_million", Decimal("0"))
+        cache_write_30m_price = getattr(selected_price, "cache_write_30m_price_per_million", None)
+        cache_write_12h_price = getattr(selected_price, "cache_write_12h_price_per_million", None)
     if input_price is None or output_price is None:
         raise TypeError("model or both input_price and output_price are required")
     cache_read_price = Decimal("0") if cache_read_price is None else cache_read_price
     cache_write_price = Decimal("0") if cache_write_price is None else cache_write_price
+    if cache_write_30m_price is None:
+        cache_write_30m_price = input_price * CACHE_WRITE_30M_INPUT_MULTIPLIER
+    if cache_write_12h_price is None:
+        cache_write_12h_price = input_price * CACHE_WRITE_12H_INPUT_MULTIPLIER
     if any(
         price < 0
         for price in (
@@ -179,15 +193,22 @@ def calculate_cost(
             output_price,
             cache_read_price,
             cache_write_price,
+            cache_write_30m_price,
+            cache_write_12h_price,
         )
     ):
         raise ValueError("token prices must be nonnegative")
 
+    legacy_cache_writes = (
+        usage.cache_write_tokens - usage.cache_write_tokens_30m - usage.cache_write_tokens_12h
+    )
     unrounded = (
         Decimal(usage.input_tokens) * input_price
         + Decimal(usage.output_tokens) * output_price
         + Decimal(usage.cache_read_tokens) * cache_read_price
-        + Decimal(usage.cache_write_tokens) * cache_write_price
+        + Decimal(legacy_cache_writes) * cache_write_price
+        + Decimal(usage.cache_write_tokens_30m) * cache_write_30m_price
+        + Decimal(usage.cache_write_tokens_12h) * cache_write_12h_price
     ) / TOKENS_PER_MILLION
 
     if model_multiplier is not None:

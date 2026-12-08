@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
@@ -44,6 +44,7 @@ from ai_gateway.core.errors import GatewayError
 from ai_gateway.db.models import Model, Provider
 from ai_gateway.db.session import get_session
 from ai_gateway.gateway.service import (
+    AffinityStore,
     _audit_model_selector_identity,
     _ensure_model_selector_length,
     _normalize_requested_model,
@@ -51,6 +52,7 @@ from ai_gateway.gateway.service import (
     _release_unstarted_half_open,
 )
 from ai_gateway.protocols.types import CanonicalUsage
+from ai_gateway.routing.affinity import SessionAffinityStore, client_session_affinity_hash
 from ai_gateway.routing.service import router_for_settings
 from ai_gateway.routing.types import NoRouteAvailable, RouteCandidate, RouteFailure
 from ai_gateway.transport.websocket import (
@@ -81,6 +83,7 @@ class BillingBackend(TypingProtocol):
         request_id: UUID | str | None = None,
         recovery: ReservationRecovery | None = None,
         provider: Provider | None = None,
+        pricing_at: datetime | None = None,
     ) -> BalanceReservation: ...
 
     async def settle_request(
@@ -124,6 +127,8 @@ class RouteSelector(TypingProtocol):
         requested_model: str | None = None,
         excluded_route_ids: frozenset[int] | set[int] = frozenset(),
         require_websocket: bool = False,
+        require_responses_websocket: bool = False,
+        preferred_provider_id: int | None = None,
     ) -> RouteCandidate: ...
 
     async def record_success(self, route_id: int) -> bool: ...
@@ -142,14 +147,19 @@ class _GatewayClose(Exception):
 class WebSocketUsage:
     """Track cumulative provider usage, falling back to frame metadata estimates."""
 
-    def __init__(self, protocol: Protocol) -> None:
+    def __init__(self, protocol: Protocol, *, responses: bool = False) -> None:
         self.protocol = protocol
+        self.responses = responses
+        self._pending_lanes: dict[str, tuple[int, int]] = {}
+        self._response_lanes: dict[str, str] = {}
         self._estimated_input = 0
         self._estimated_output = 0
         self._native_input = 0
         self._native_output = 0
         self._native_cache_read = 0
         self._native_cache_write = 0
+        self._native_cache_write_30m = 0
+        self._native_cache_write_12h = 0
         self._native_estimated_input = 0
         self._native_estimated_output = 0
         self._has_native = False
@@ -163,6 +173,9 @@ class WebSocketUsage:
         self.observe("upstream", frame)
 
     def observe(self, direction: str, frame: Frame) -> None:
+        if self.responses:
+            self._observe_responses(direction, frame)
+            return
         estimated = estimate_websocket_frame_tokens(frame)
         if direction == "client":
             self._estimated_input += estimated
@@ -175,12 +188,67 @@ class WebSocketUsage:
             return
         self._estimated_output += estimated
 
+    def _observe_responses(self, direction: str, frame: Frame) -> None:
+        try:
+            payload = orjson.loads(frame)
+        except (orjson.JSONDecodeError, UnicodeDecodeError):
+            return
+        if not isinstance(payload, Mapping):
+            return
+        response = payload.get("response")
+        response_id = (
+            response.get("id") if isinstance(response, Mapping) else payload.get("response_id")
+        )
+        stream_id = payload.get("stream_id")
+        lane = (
+            stream_id
+            if isinstance(stream_id, str)
+            else self._response_lanes.get(str(response_id), "default")
+        )
+        if isinstance(response_id, str):
+            self._response_lanes[response_id] = lane
+        pending_input, pending_output = self._pending_lanes.get(lane, (0, 0))
+        event_type = payload.get("type")
+        if direction == "client":
+            if event_type == "response.create":
+                self._pending_lanes[lane] = (
+                    pending_input + estimate_websocket_frame_tokens(frame),
+                    pending_output,
+                )
+            return
+        if event_type in {"response.completed", "response.incomplete", "response.failed"}:
+            native = _native_usage_event(self.protocol, frame)
+            if native is not None and self._apply_native(native):
+                self._pending_lanes.pop(lane, None)
+            return
+        if isinstance(event_type, str) and event_type.endswith(".delta"):
+            self._pending_lanes[lane] = (
+                pending_input,
+                pending_output + estimate_websocket_frame_tokens(frame),
+            )
+
     def preview(self, direction: str, frame: Frame) -> UsageResult:
         projected = self._copy()
         projected.observe(direction, frame)
         return projected.snapshot()
 
     def snapshot(self) -> UsageResult:
+        if self.responses:
+            pending_input = sum(value[0] for value in self._pending_lanes.values())
+            pending_output = sum(value[1] for value in self._pending_lanes.values())
+            return UsageResult(
+                CanonicalUsage(
+                    self._native_input + pending_input,
+                    self._native_output + pending_output,
+                    self._native_cache_read,
+                    self._native_cache_write,
+                    self._native_cache_write_30m,
+                    self._native_cache_write_12h,
+                ),
+                UsageSource.PROVIDER
+                if self._has_native and pending_input == pending_output == 0
+                else UsageSource.ESTIMATED,
+            )
         if self._has_native:
             estimated_tail = CanonicalUsage(
                 max(0, self._estimated_input - self._native_estimated_input),
@@ -195,6 +263,8 @@ class WebSocketUsage:
                     self._native_output + estimated_tail.output_tokens,
                     self._native_cache_read,
                     self._native_cache_write,
+                    self._native_cache_write_30m,
+                    self._native_cache_write_12h,
                 ),
                 source,
             )
@@ -218,6 +288,12 @@ class WebSocketUsage:
                 event.usage.cache_write_tokens,
                 self._gemini_last.cache_write_tokens,
             )
+            cache_write_30m_delta = _counter_delta(
+                event.usage.cache_write_tokens_30m, self._gemini_last.cache_write_tokens_30m
+            )
+            cache_write_12h_delta = _counter_delta(
+                event.usage.cache_write_tokens_12h, self._gemini_last.cache_write_tokens_12h
+            )
             if input_delta == output_delta == cache_read_delta == cache_write_delta == 0:
                 return False
             self._gemini_last = event.usage
@@ -229,21 +305,29 @@ class WebSocketUsage:
             output_delta = event.usage.output_tokens
             cache_read_delta = event.usage.cache_read_tokens
             cache_write_delta = event.usage.cache_write_tokens
+            cache_write_30m_delta = event.usage.cache_write_tokens_30m
+            cache_write_12h_delta = event.usage.cache_write_tokens_12h
         self._native_input += input_delta
         self._native_output += output_delta
         self._native_cache_read += cache_read_delta
         self._native_cache_write += cache_write_delta
+        self._native_cache_write_30m += cache_write_30m_delta
+        self._native_cache_write_12h += cache_write_12h_delta
         self._has_native = True
         return True
 
     def _copy(self) -> WebSocketUsage:
-        copied = WebSocketUsage(self.protocol)
+        copied = WebSocketUsage(self.protocol, responses=self.responses)
+        copied._pending_lanes = self._pending_lanes.copy()
+        copied._response_lanes = self._response_lanes.copy()
         copied._estimated_input = self._estimated_input
         copied._estimated_output = self._estimated_output
         copied._native_input = self._native_input
         copied._native_output = self._native_output
         copied._native_cache_read = self._native_cache_read
         copied._native_cache_write = self._native_cache_write
+        copied._native_cache_write_30m = self._native_cache_write_30m
+        copied._native_cache_write_12h = self._native_cache_write_12h
         copied._native_estimated_input = self._native_estimated_input
         copied._native_estimated_output = self._native_estimated_output
         copied._has_native = self._has_native
@@ -279,6 +363,7 @@ class WebSocketBillingCycle:
         self._billing = billing
         self._user_id = user_id
         self._model = model
+        self._pricing_at = datetime.now(UTC)
         self._billing_key = billing_key
         self._usage = usage
         self._max_output_tokens = max_output_tokens
@@ -426,6 +511,7 @@ class WebSocketBillingCycle:
             request_id=uuid4(),
             recovery=self._recovery(CanonicalUsage(0, 0), UsageSource.ESTIMATED, sequence),
             provider=self._provider,
+            pricing_at=self._pricing_at,
         )
 
     async def _checkpoint_locked(
@@ -547,6 +633,7 @@ class WebSocketBillingCycle:
             cost=None,
             cost_amount=None,
             provider=self._provider,
+            pricing_at=self._pricing_at,
         )
 
     async def _settle(
@@ -577,11 +664,13 @@ class WebSocketGatewayService:
         billing_service: BillingBackend,
         audit_service: AuditService,
         router_factory: Callable[[AsyncSession], RouteSelector] | None = None,
+        affinity_store: AffinityStore | None = None,
     ) -> None:
         self._session = session
         self._settings = settings
         self._billing = billing_service
         self._audit = audit_service
+        self._affinity_store = affinity_store
         if router_factory is None:
             self._router_factory: Callable[[AsyncSession], RouteSelector] = lambda active_session: (
                 router_for_settings(active_session, settings)
@@ -589,13 +678,19 @@ class WebSocketGatewayService:
         else:
             self._router_factory = router_factory
 
-    async def handle(self, websocket: WebSocket, protocol: Protocol) -> None:
+    async def handle(
+        self,
+        websocket: WebSocket,
+        protocol: Protocol,
+        *,
+        responses: bool = False,
+    ) -> None:
         started_at = monotonic()
         audit_id: UUID | None = None
         route: RouteCandidate | None = None
         route_router: RouteSelector | None = None
         billing_cycle: WebSocketBillingCycle | None = None
-        usage = WebSocketUsage(protocol)
+        usage = WebSocketUsage(protocol, responses=responses)
         result: RelayResult | None = None
         route_health_finalized = False
         audit_terminal = False
@@ -621,17 +716,50 @@ class WebSocketGatewayService:
         requested_model: str | None = None
         resolved: ResolvedModel | None = None
         try:
-            initial_request, requested_model = await _initial_request_and_model(websocket, protocol)
+            initial_request, requested_model = await _initial_request_and_model(
+                websocket, protocol, responses=responses
+            )
             _ensure_model_selector_length(requested_model)
             resolved = await CatalogRepository(self._session).resolve_model(requested_model)
+            affinity_hash: bytes | None = None
+            affinity_store = self._affinity_store
+            preferred_provider_id: int | None = None
+            continuing_response = False
+            if responses and initial_request is not None:
+                payload = orjson.loads(initial_request)
+                continuing_response = bool(payload.get("previous_response_id"))
+                affinity_hash = client_session_affinity_hash(websocket.headers, payload)
+                if affinity_hash is not None:
+                    await _release_read_session(self._session)
+                    try:
+                        if affinity_store is None:
+                            affinity_store = SessionAffinityStore(
+                                self._session,
+                                ttl=timedelta(seconds=self._settings.route_affinity_ttl_seconds),
+                            )
+                        preferred_provider_id = await affinity_store.resolve(
+                            principal.api_key_id, affinity_hash
+                        )
+                    except Exception:
+                        logger.warning("WebSocket session affinity lookup failed", exc_info=True)
             route_router = self._router_factory(self._session)
             route = await route_router.select_route(
                 resolved,
                 principal,
                 protocol,
                 requested_model=requested_model,
-                require_websocket=True,
+                require_websocket=not responses,
+                require_responses_websocket=responses,
+                preferred_provider_id=preferred_provider_id,
             )
+            if responses:
+                if (
+                    continuing_response
+                    and preferred_provider_id is not None
+                    and route.provider_id != preferred_provider_id
+                ):
+                    raise _GatewayClose(4400, "continuation_provider_unavailable")
+                route = replace(route, websocket_url=route.responses_websocket_url)
             if isinstance(self._session, AsyncSession):
                 priced_model = await self._session.scalar(
                     select(Model)
@@ -688,16 +816,38 @@ class WebSocketGatewayService:
             await billing_cycle.reserve_initial(
                 estimated_input_tokens=estimate_websocket_frame_tokens(initial_request)
             )
+            affinity_bound = False
 
             async def observe(direction: str, frame: Frame) -> None:
                 try:
+                    if responses:
+                        try:
+                            _validate_responses_frame(direction, frame, requested_model)
+                        except _GatewayClose as exc:
+                            raise RelayAbort(exc.code, _close_reason(exc.error_code)) from None
                     await billing_cycle.authorize_frame(direction, frame)
                 except InsufficientBalance:
                     raise RelayAbort(4402, _close_reason("insufficient_balance")) from None
 
             async def commit(direction: str, frame: Frame) -> None:
+                nonlocal affinity_bound
                 try:
                     await billing_cycle.commit_frame(direction, frame)
+                    if (
+                        direction == "upstream"
+                        and not affinity_bound
+                        and affinity_hash is not None
+                        and affinity_store is not None
+                    ):
+                        try:
+                            await affinity_store.bind(
+                                principal.api_key_id, affinity_hash, route.provider_id
+                            )
+                            affinity_bound = True
+                        except Exception:
+                            logger.warning(
+                                "WebSocket session affinity update failed", exc_info=True
+                            )
                 except InsufficientBalance:
                     raise RelayAbort(4402, _close_reason("insufficient_balance")) from None
 
@@ -713,6 +863,7 @@ class WebSocketGatewayService:
                 initial_request,
                 settings=self._settings,
                 query_string=websocket.url.query,
+                responses=responses,
                 observe_frame=observe,
                 commit_frame=commit,
                 on_interval=interval,
@@ -852,6 +1003,8 @@ class WebSocketGatewayService:
                                 completion_tokens=usage_result.usage.output_tokens,
                                 cache_read_tokens=usage_result.usage.cache_read_tokens,
                                 cache_write_tokens=usage_result.usage.cache_write_tokens,
+                                cache_write_tokens_30m=usage_result.usage.cache_write_tokens_30m,
+                                cache_write_tokens_12h=usage_result.usage.cache_write_tokens_12h,
                                 usage_source=usage_result.usage_source,
                                 cost=cost,
                                 cost_amount=cost_amount,
@@ -870,6 +1023,8 @@ class WebSocketGatewayService:
                                 completion_tokens=usage_result.usage.output_tokens,
                                 cache_read_tokens=usage_result.usage.cache_read_tokens,
                                 cache_write_tokens=usage_result.usage.cache_write_tokens,
+                                cache_write_tokens_30m=usage_result.usage.cache_write_tokens_30m,
+                                cache_write_tokens_12h=usage_result.usage.cache_write_tokens_12h,
                                 usage_source=usage_result.usage_source,
                                 cost=cost,
                                 cost_amount=cost_amount,
@@ -906,6 +1061,14 @@ async def openai_realtime(
     await service.handle(websocket, Protocol.OPENAI)
 
 
+@router.websocket("/v1/responses")
+async def openai_responses(
+    websocket: WebSocket,
+    service: Annotated[WebSocketGatewayService, Depends(get_websocket_gateway_service)],
+) -> None:
+    await service.handle(websocket, Protocol.OPENAI, responses=True)
+
+
 @router.websocket("/v1beta/live")
 async def gemini_live(
     websocket: WebSocket,
@@ -917,7 +1080,22 @@ async def gemini_live(
 async def _initial_request_and_model(
     websocket: WebSocket,
     protocol: Protocol,
+    *,
+    responses: bool = False,
 ) -> tuple[Frame | None, str]:
+    if responses:
+        event = await websocket.receive()
+        if event.get("type") == "websocket.disconnect":
+            raise _GatewayClose(4400, "invalid_request")
+        initial_frame: Frame | None = event.get("text")
+        if initial_frame is None:
+            initial_frame = event.get("bytes")
+        if not isinstance(initial_frame, (str, bytes)):
+            raise _GatewayClose(4400, "invalid_request")
+        model = _responses_model_from_frame(initial_frame)
+        if model is None:
+            raise _GatewayClose(4400, "invalid_request")
+        return initial_frame, _normalize_requested_model(model, protocol)
     query_model = websocket.query_params.get("model")
     if query_model is not None and query_model.strip():
         return None, _normalize_requested_model(query_model, protocol)
@@ -933,6 +1111,33 @@ async def _initial_request_and_model(
     if model is None:
         raise _GatewayClose(4400, "invalid_request")
     return frame, _normalize_requested_model(model, protocol)
+
+
+def _responses_model_from_frame(frame: Frame) -> str | None:
+    try:
+        payload = orjson.loads(frame)
+    except (orjson.JSONDecodeError, UnicodeDecodeError):
+        return None
+    if not isinstance(payload, Mapping) or payload.get("type") != "response.create":
+        return None
+    model = payload.get("model")
+    return model if isinstance(model, str) and model.strip() else None
+
+
+def _validate_responses_frame(direction: str, frame: Frame, requested_model: str) -> None:
+    if direction != "client":
+        return
+    try:
+        payload = orjson.loads(frame)
+    except (orjson.JSONDecodeError, UnicodeDecodeError):
+        raise _GatewayClose(4400, "invalid_request") from None
+    if not isinstance(payload, Mapping):
+        raise _GatewayClose(4400, "invalid_request")
+    if payload.get("type") not in {"response.create", "response.cancel"}:
+        raise _GatewayClose(4400, "invalid_request")
+    model = payload.get("model")
+    if model is not None and (not isinstance(model, str) or model.strip() != requested_model):
+        raise _GatewayClose(4400, "model_mismatch")
 
 
 def _model_from_initial_frame(frame: Frame, protocol: Protocol) -> str | None:
@@ -998,6 +1203,9 @@ def _native_usage_event(protocol: Protocol, frame: Frame) -> _NativeUsageEvent |
     if not isinstance(payload, Mapping):
         return None
     if protocol is Protocol.OPENAI:
+        event_type = payload.get("type")
+        if event_type in {"response.created", "response.in_progress", "response.output_item.added"}:
+            return None
         response = payload.get("response")
         usage = response.get("usage") if isinstance(response, Mapping) else payload.get("usage")
         if not isinstance(usage, Mapping):
@@ -1035,6 +1243,8 @@ def _usage_delta(current: CanonicalUsage, settled: CanonicalUsage) -> CanonicalU
         max(0, current.output_tokens - settled.output_tokens),
         max(0, current.cache_read_tokens - settled.cache_read_tokens),
         max(0, current.cache_write_tokens - settled.cache_write_tokens),
+        max(0, current.cache_write_tokens_30m - settled.cache_write_tokens_30m),
+        max(0, current.cache_write_tokens_12h - settled.cache_write_tokens_12h),
     )
 
 

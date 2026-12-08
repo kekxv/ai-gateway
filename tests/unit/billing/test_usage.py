@@ -101,6 +101,48 @@ def test_extracts_mutually_exclusive_cache_usage(
     ) == expected
 
 
+def test_extracts_responses_cache_write_lifetimes() -> None:
+    usage = extract_native_openai_usage(
+        "responses",
+        {
+            "usage": {
+                "input_tokens": 120,
+                "output_tokens": 8,
+                "input_tokens_details": {
+                    "cached_tokens": 20,
+                    "cache_write_tokens": 50,
+                    "cache_write_tokens_details": {
+                        "ttl_30m_tokens": 30,
+                        "ttl_12h_tokens": 20,
+                    },
+                },
+            }
+        },
+    )
+
+    assert usage == CanonicalUsage(50, 8, 20, 50, 30, 20)
+
+
+def test_rejects_responses_cache_write_lifetimes_that_disagree_with_total() -> None:
+    with pytest.raises(UnsupportedFeatureError, match="cache write lifetime counts"):
+        extract_native_openai_usage(
+            "responses",
+            {
+                "usage": {
+                    "input_tokens": 30,
+                    "output_tokens": 0,
+                    "input_tokens_details": {
+                        "cache_write_tokens": 20,
+                        "cache_write_tokens_details": {
+                            "ttl_30m_tokens": 11,
+                            "ttl_12h_tokens": 10,
+                        },
+                    },
+                }
+            },
+        )
+
+
 def test_estimate_request_tokens_counts_text_and_tool_schema_json() -> None:
     request = _request()
     encoding = tiktoken.get_encoding("cl100k_base")
@@ -338,3 +380,18 @@ def _request() -> CanonicalRequest:
         stream=False,
         metadata={},
     )
+
+
+@pytest.mark.parametrize("details", ["bad", [], -1])
+def test_rejects_malformed_responses_lifetime_object(details: object) -> None:
+    with pytest.raises((UnsupportedFeatureError, ValueError)):
+        extract_native_openai_usage(
+            "responses",
+            {
+                "usage": {
+                    "input_tokens": 10,
+                    "output_tokens": 1,
+                    "input_tokens_details": {"cache_write_tokens_details": details},
+                }
+            },
+        )

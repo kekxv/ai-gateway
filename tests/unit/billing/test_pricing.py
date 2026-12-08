@@ -56,6 +56,34 @@ def test_cost_prices_cache_read_and_write_tokens_independently() -> None:
     assert cost == Decimal("37.00000000")
 
 
+def test_cost_prices_30m_and_12h_cache_writes_independently() -> None:
+    model = Model(
+        canonical_name="ttl-cache-model",
+        display_name="TTL cache model",
+        input_price_per_million=Decimal("2"),
+        output_price_per_million=Decimal("0"),
+        cache_write_30m_price_per_million=Decimal("2.5"),
+        cache_write_12h_price_per_million=Decimal("5"),
+    )
+
+    cost = calculate_cost(model, CanonicalUsage(0, 0, 0, 2_000_000, 1_000_000, 1_000_000))
+
+    assert cost == Decimal("7.50000000")
+
+
+def test_unconfigured_lifetime_prices_use_openai_input_multipliers() -> None:
+    model = Model(
+        canonical_name="default-ttl-model",
+        display_name="Default TTL model",
+        input_price_per_million=Decimal("2"),
+        output_price_per_million=Decimal("0"),
+    )
+
+    cost = calculate_cost(model, CanonicalUsage(0, 0, 0, 2_000_000, 1_000_000, 1_000_000))
+
+    assert cost == Decimal("7.50000000")
+
+
 def test_cost_accepts_explicit_cache_prices() -> None:
     cost = calculate_cost(
         input_price=Decimal("2.00000000"),
@@ -169,3 +197,37 @@ def test_cost_uses_matching_configured_weekday_time_rule() -> None:
         CanonicalUsage(1_000_000, 1_000_000),
         at=datetime(2026, 8, 17, 1, 0, tzinfo=UTC),  # Monday 09:00 Beijing
     ) == Decimal("12.00000000")
+
+
+def test_lifetime_zero_prices_and_legacy_remainder_are_not_double_charged() -> None:
+    assert calculate_cost(
+        input_price=Decimal(2),
+        output_price=Decimal(0),
+        cache_write_price=Decimal(9),
+        cache_write_30m_price=Decimal(0),
+        cache_write_12h_price=Decimal(0),
+        usage=CanonicalUsage(0, 0, 0, 3_000_000, 1_000_000, 1_000_000),
+    ) == Decimal("9.00000000")
+
+
+def test_lifetime_default_rates_follow_selected_tier_and_time_rule() -> None:
+    model = _tiered_model()
+    usage = CanonicalUsage(0, 0, 0, 2_000_000, 1_000_000, 1_000_000)
+    selected = select_price_tier(model, usage)
+    assert calculate_cost(model, usage) == (
+        selected.input_price_per_million * Decimal("3.75")
+    ).quantize(Decimal("0.00000001"))
+    model.time_price_rules = [
+        ModelTimePriceRule(
+            weekdays=31,
+            start_time=time(9),
+            end_time=time(12),
+            input_price_per_million=Decimal(4),
+            output_price_per_million=Decimal(0),
+            cache_write_30m_price_per_million=Decimal(0),
+            cache_write_12h_price_per_million=None,
+        )
+    ]
+    assert calculate_cost(model, usage, at=datetime(2026, 8, 17, 1, 0, tzinfo=UTC)) == Decimal(
+        "10.00000000"
+    )

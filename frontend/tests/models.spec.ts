@@ -409,6 +409,8 @@ describe('模型与别名管理', () => {
       output_price_per_million: '8.00000000',
       cache_read_price_per_million: '0.50000000',
       cache_write_price_per_million: '2.50000000',
+      cache_write_30m_price_per_million: null,
+      cache_write_12h_price_per_million: null,
       price_multiplier: 1.0,
       price_tiers: [],
       time_price_rules: [],
@@ -449,6 +451,8 @@ describe('模型与别名管理', () => {
             output_price_per_million: '0',
             cache_read_price_per_million: '0',
             cache_write_price_per_million: '0',
+            cache_write_30m_price_per_million: null,
+            cache_write_12h_price_per_million: null,
           },
         ],
       }),
@@ -551,6 +555,8 @@ describe('模型与别名管理', () => {
       ['输出', '¥15.00000000'],
       ['缓存读取', '¥0.30000000'],
       ['缓存写入', '¥3.75000000'],
+      ['缓存写入（30 分钟）', '自动（¥3.00000000 × 1.25）'],
+      ['缓存写入（12 小时）', '自动（¥3.00000000 × 2.5）'],
     ])
     wrapper.unmount()
   })
@@ -818,7 +824,7 @@ describe('模型与别名管理', () => {
     await wrapper.get('[data-test="model-tier-limit-0"] input').setValue('1.001')
     expect(rows[1]?.get('.tier-limit-field').text()).toContain('不限长度（最终分段）')
     expect(rows[1]?.find('[data-test="model-tier-limit-1"]').exists()).toBe(false)
-    expect(rows.every((row) => row.findAll('.tier-price-grid .el-form-item').length === 4)).toBe(
+    expect(rows.every((row) => row.findAll('.tier-price-grid .el-form-item').length === 6)).toBe(
       true,
     )
     expect(wrapper.get('[data-test="model-tier-input-0"]').element).toHaveProperty(
