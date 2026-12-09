@@ -292,7 +292,7 @@ export interface ProviderProxySummary {
   has_auth: boolean
 }
 
-export type BalanceQueryType = 'new_api' | 'deepseek' | 'openrouter' | 'custom'
+export type BalanceQueryType = 'new_api' | 'sub2api' | 'deepseek' | 'openrouter' | 'custom'
 
 export interface ProviderBalanceConfigInput {
   base_url?: string | null

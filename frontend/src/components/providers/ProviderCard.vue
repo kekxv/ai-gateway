@@ -30,6 +30,7 @@ const protocolLabels: Readonly<Record<Protocol, string>> = {
 
 const balanceTypeLabels: Readonly<Record<BalanceQueryType, string>> = {
   new_api: 'new-api / one-api',
+  sub2api: 'sub2api',
   deepseek: 'DeepSeek',
   openrouter: 'OpenRouter',
   custom: '自定义接口',

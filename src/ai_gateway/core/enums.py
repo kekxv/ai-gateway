@@ -37,6 +37,7 @@ class RouteSource(StrEnum):
 
 class BalanceQueryType(StrEnum):
     NEW_API = "new_api"
+    SUB2API = "sub2api"
     DEEPSEEK = "deepseek"
     OPENROUTER = "openrouter"
     CUSTOM = "custom"

@@ -555,7 +555,14 @@ def _balance_error_message(
 def _balance_auth_hint(status_code: int, query_type: BalanceQueryType | None) -> str | None:
     """Explain the upstream authentication model behind a rejected balance request."""
 
-    if status_code not in (401, 403) or query_type is not BalanceQueryType.NEW_API:
+    if status_code not in (401, 403):
+        return None
+    if query_type is BalanceQueryType.SUB2API:
+        return (
+            "sub2api /api/v1/user/profile requires a valid user access token; set the balance "
+            "query API key override to a token accepted by the sub2api user API"
+        )
+    if query_type is not BalanceQueryType.NEW_API:
         return None
     return (
         "new-api / one-api only accepts a user access token on /api/user/self, not the sk- "

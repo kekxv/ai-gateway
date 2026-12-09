@@ -62,6 +62,12 @@ def test_balance_url_targets_each_upstream_root() -> None:
     )
     assert (
         balance_url(
+            "https://sub2api.example.com/v1", BalanceQueryType.SUB2API, BalanceQueryConfig()
+        )
+        == "https://sub2api.example.com/v1/usage"
+    )
+    assert (
+        balance_url(
             "https://openrouter.ai/api/v1", BalanceQueryType.OPENROUTER, BalanceQueryConfig()
         )
         == "https://openrouter.ai/api/v1/credits"
@@ -188,6 +194,49 @@ def test_parse_openrouter_subtracts_usage_from_credits() -> None:
     assert result.used == Decimal("7.25000000")
 
 
+def test_parse_sub2api_reads_remaining_user_balance() -> None:
+    result = parse_balance_response(
+        BalanceQueryType.SUB2API,
+        BalanceQueryConfig(currency="CNY"),
+        {"mode": "unrestricted", "remaining": "12.50", "balance": "12.50", "unit": "USD"},
+    )
+    assert result.amount == Decimal("12.50000000")
+    assert result.used is None
+    assert result.currency == "CNY"
+
+
+def test_parse_sub2api_quota_mode_uses_quota_used_and_remaining() -> None:
+    result = parse_balance_response(
+        BalanceQueryType.SUB2API,
+        BalanceQueryConfig(),
+        {
+            "mode": "quota_limited",
+            "remaining": 70,
+            "unit": "USD",
+            "quota": {"limit": 100, "used": 30, "remaining": 70, "unit": "USD"},
+            "usage": {"total": {"cost": 4.5}},
+        },
+    )
+    assert result.amount == Decimal("70.00000000")
+    assert result.used == Decimal("30.00000000")
+
+
+def test_parse_sub2api_wallet_mode_uses_balance_and_total_usage_cost() -> None:
+    result = parse_balance_response(
+        BalanceQueryType.SUB2API,
+        BalanceQueryConfig(),
+        {
+            "mode": "unrestricted",
+            "remaining": 12,
+            "balance": 12,
+            "unit": "USD",
+            "usage": {"total": {"cost": 3.25}},
+        },
+    )
+    assert result.amount == Decimal("12.00000000")
+    assert result.used == Decimal("3.25000000")
+
+
 def test_parse_custom_applies_divisor_and_used_path() -> None:
     config = BalanceQueryConfig(
         amount_path="result.remaining",
@@ -266,7 +315,11 @@ async def test_detect_balance_types_returns_only_responding_upstreams() -> None:
         )
 
     assert [item.query_type for item in resolved] == [BalanceQueryType.NEW_API]
-    assert set(failures) == {BalanceQueryType.DEEPSEEK, BalanceQueryType.OPENROUTER}
+    assert set(failures) == {
+        BalanceQueryType.SUB2API,
+        BalanceQueryType.DEEPSEEK,
+        BalanceQueryType.OPENROUTER,
+    }
     rejected = failures[BalanceQueryType.DEEPSEEK]
     assert isinstance(rejected, httpx.HTTPStatusError)
     assert rejected.response.status_code == 401

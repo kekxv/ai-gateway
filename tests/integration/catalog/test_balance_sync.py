@@ -203,6 +203,79 @@ async def test_provider_api_round_trips_balance_configuration(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("usage_payload", "expected_amount", "expected_used"),
+    [
+        (
+            {
+                "mode": "quota_limited",
+                "remaining": 70,
+                "unit": "USD",
+                "quota": {"limit": 100, "used": 30, "remaining": 70, "unit": "USD"},
+                "usage": {"total": {"cost": 4.5}},
+            },
+            "70.00000000",
+            "30.00000000",
+        ),
+        (
+            {
+                "mode": "unrestricted",
+                "isValid": True,
+                "remaining": 12,
+                "balance": 12,
+                "unit": "USD",
+                "usage": {"total": {"cost": 3.25}},
+            },
+            "12.00000000",
+            "3.25000000",
+        ),
+    ],
+    ids=["quota-limited", "wallet"],
+)
+async def test_sub2api_usage_modes_sync_balance_and_used_amount(
+    session: AsyncSession,
+    balance_settings: Settings,
+    usage_payload: dict[str, object],
+    expected_amount: str,
+    expected_used: str,
+) -> None:
+    admin = _admin(balance_settings)
+    provider = _provider(
+        balance_settings,
+        name=f"sub2api-usage-{uuid4().hex}",
+        base_url="https://sub2api.example/v1",
+        query_type=BalanceQueryType.SUB2API,
+    )
+    session.add_all([admin, provider])
+    await session.flush()
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(200, json=usage_payload, request=request)
+
+    async with _api(session, balance_settings, admin, handler) as (client, factory):
+        response = await client.post(f"/admin/providers/{provider.id}/balance/sync")
+
+    assert response.status_code == 200, response.text
+    synced = response.json()
+    assert synced["query_type"] == "sub2api"
+    assert synced["amount"] == expected_amount
+    assert synced["used"] == expected_used
+    assert synced["currency"] == "USD"
+    assert factory.urls == ["https://sub2api.example/v1"]
+    assert len(captured) == 1
+    assert str(captured[0].url) == "https://sub2api.example/v1/usage"
+    assert captured[0].headers["authorization"] == "Bearer sk-provider"
+
+    await session.refresh(provider)
+    assert str(provider.balance_amount) == expected_amount
+    assert str(provider.balance_used) == expected_used
+    assert provider.balance_currency == "USD"
+    assert provider.balance_error is None
+
+
+@pytest.mark.asyncio
 async def test_batch_sync_reports_every_configured_provider(
     session: AsyncSession,
     balance_settings: Settings,

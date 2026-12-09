@@ -132,6 +132,7 @@ const balanceHeadersConfigured = computed(
 
 const balanceTypeLabels: Readonly<Record<BalanceQueryType, string>> = {
   new_api: 'new-api / one-api',
+  sub2api: 'sub2api',
   deepseek: 'DeepSeek 官方',
   openrouter: 'OpenRouter',
   custom: '自定义接口',
@@ -1037,6 +1038,7 @@ function submitForm(): void {
               <select v-model="balanceQueryType" data-test="provider-balance-type">
                 <option value="none">不查询余额</option>
                 <option value="new_api">new-api / one-api</option>
+                <option value="sub2api">sub2api</option>
                 <option value="deepseek">DeepSeek 官方</option>
                 <option value="openrouter">OpenRouter</option>
                 <option value="custom">自定义接口</option>
@@ -1090,6 +1092,9 @@ function submitForm(): void {
               new-api / one-api 的 /api/user/self 只接受「访问令牌」，不能用 sk- 中转密钥：
               请把上游控制台「个人设置」生成的访问令牌填入「覆盖查询密钥」；仅当上游校验
               New-Api-User 时才需要填写用户 ID。
+            </p>
+            <p v-else-if="balanceQueryType === 'sub2api'" class="form-help">
+              sub2api 通过 /v1/usage 读取 API Key 对应的余额和用量，默认复用供应商密钥。
             </p>
             <ElFormItem label="余额查询基础地址（可选）">
               <ElInput

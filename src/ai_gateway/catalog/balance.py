@@ -190,6 +190,9 @@ def balance_url(
         return f"{base}/{path.lstrip('/')}"
     if query_type is BalanceQueryType.NEW_API:
         return f"{_host_root(base)}/api/user/self"
+    if query_type is BalanceQueryType.SUB2API:
+        root = base if base.endswith("/v1") else f"{_host_root(base)}/v1"
+        return f"{root}/usage"
     if query_type is BalanceQueryType.DEEPSEEK:
         return f"{_host_root(base)}/user/balance"
     if query_type is BalanceQueryType.OPENROUTER:
@@ -253,6 +256,7 @@ def _detection_order(
 ) -> list[BalanceQueryType]:
     available = [
         BalanceQueryType.NEW_API,
+        BalanceQueryType.SUB2API,
         BalanceQueryType.DEEPSEEK,
         BalanceQueryType.OPENROUTER,
     ]
@@ -264,6 +268,8 @@ def _detection_order(
         return available
     if "openrouter" in host:
         available.sort(key=lambda item: item is not BalanceQueryType.OPENROUTER)
+    elif "sub2api" in host:
+        available.sort(key=lambda item: item is not BalanceQueryType.SUB2API)
     elif "deepseek" in host:
         available.sort(key=lambda item: item is not BalanceQueryType.DEEPSEEK)
     return available
@@ -276,6 +282,8 @@ def parse_balance_response(
 ) -> BalanceResult:
     if query_type is BalanceQueryType.NEW_API:
         return _parse_new_api(config, payload)
+    if query_type is BalanceQueryType.SUB2API:
+        return _parse_sub2api(config, payload)
     if query_type is BalanceQueryType.DEEPSEEK:
         return _parse_deepseek(config, payload)
     if query_type is BalanceQueryType.OPENROUTER:
@@ -376,6 +384,35 @@ def _parse_openrouter(config: BalanceQueryConfig, payload: Mapping[str, Any]) ->
         amount=_quantize(total - used),
         currency=config.currency or DEFAULT_BALANCE_CURRENCY,
         used=_quantize(used),
+    )
+
+
+def _parse_sub2api(config: BalanceQueryConfig, payload: Mapping[str, Any]) -> BalanceResult:
+    quota = payload.get("quota")
+    quota_data = quota if isinstance(quota, Mapping) else {}
+    raw_amount = quota_data.get("remaining", payload.get("remaining", payload.get("balance")))
+    if raw_amount is None:
+        raise BalanceQueryError("Upstream response is missing the remaining balance")
+    usage = payload.get("usage")
+    used_raw = quota_data.get("used")
+    if used_raw is None and isinstance(usage, Mapping):
+        total_usage = usage.get("total")
+        if isinstance(total_usage, Mapping):
+            used_raw = total_usage.get("cost")
+    return BalanceResult(
+        query_type=BalanceQueryType.SUB2API,
+        amount=_quantize(_as_decimal(raw_amount, field_name="remaining balance")),
+        currency=(
+            config.currency
+            or (
+                payload["unit"]
+                if isinstance(payload.get("unit"), str) and payload["unit"].strip()
+                else DEFAULT_BALANCE_CURRENCY
+            )
+        ),
+        used=_quantize(_as_decimal(used_raw, field_name="used balance"))
+        if used_raw is not None
+        else None,
     )
 
 

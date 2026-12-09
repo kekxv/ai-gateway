@@ -40,6 +40,7 @@ let requestController: AbortController | undefined
 
 const balanceTypeLabels: Readonly<Record<BalanceQueryType, string>> = {
   new_api: 'new-api / one-api',
+  sub2api: 'sub2api',
   deepseek: 'DeepSeek 官方',
   openrouter: 'OpenRouter',
   custom: '自定义接口',

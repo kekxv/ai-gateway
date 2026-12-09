@@ -296,6 +296,7 @@ function resetBalanceDetection(): void {
 
 const balanceTypeLabels = {
   new_api: 'new-api / one-api',
+  sub2api: 'sub2api',
   deepseek: 'DeepSeek 官方',
   openrouter: 'OpenRouter',
   custom: '自定义接口',
