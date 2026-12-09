@@ -70,6 +70,7 @@ describe('登录页面', () => {
     expect(wrapper.get('a[href="/register"]').text()).toContain('注册')
     expect(wrapper.findAll('input')).toHaveLength(3)
     expect(wrapper.get('[data-test="totp-code"]').attributes('required')).toBeUndefined()
+    expect(wrapper.get('[data-test="totp-code"]').attributes('name')).toBe('totp')
     expect(wrapper.text()).toContain('可选')
   })
 
@@ -102,7 +103,7 @@ describe('登录页面', () => {
     vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (
       this: HTMLInputElement,
     ) {
-      if (this.name === 'totp_code') totpFocusDisabledStates.push(this.disabled)
+      if (this.name === 'totp') totpFocusDisabledStates.push(this.disabled)
       HTMLElement.prototype.focus.call(this)
     })
     server.use(

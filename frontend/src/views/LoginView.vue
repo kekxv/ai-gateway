@@ -120,7 +120,7 @@ onBeforeUnmount(clearSecrets)
             ref="totpInput"
             :model-value="totpCode"
             data-test="totp-code"
-            name="totp_code"
+            name="totp"
             inputmode="numeric"
             autocomplete="one-time-code"
             maxlength="6"
