@@ -269,7 +269,7 @@ ModelPriceSyncStatus = Literal["updated", "priced", "fixed_price", "unlisted"]
 
 
 class ProviderModelPriceRow(BaseModel):
-    model_id: int
+    provider_model_id: int
     model_name: str
     upstream_model: str
     status: ModelPriceSyncStatus
@@ -427,6 +427,9 @@ class ModelCreate(BaseModel):
 
     canonical_name: CatalogName
     display_name: CatalogName
+    category: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
+    ] = "custom"
     model_type: ModelType = ModelType.TEXT
     model_types: list[ModelType] = Field(default_factory=list)
     pi_context_window: int | None = Field(default=None, ge=1)
@@ -462,6 +465,9 @@ class ModelUpdate(BaseModel):
 
     canonical_name: CatalogName | None = None
     display_name: CatalogName | None = None
+    category: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] | None
+    ) = None
     model_type: ModelType | None = None
     model_types: list[ModelType] | None = None
     pi_context_window: int | None = Field(default=None, ge=1)
@@ -504,6 +510,7 @@ class ModelResponse(BaseModel):
     id: int
     canonical_name: str
     display_name: str
+    category: str = "custom"
     model_type: ModelType = ModelType.TEXT
     model_types: list[ModelType] = Field(default_factory=lambda: [ModelType.TEXT])
     pi_context_window: int | None = None
@@ -529,6 +536,7 @@ class UserModelResponse(BaseModel):
     id: int
     canonical_name: str
     display_name: str
+    category: str = "custom"
     model_type: ModelType
     model_types: list[ModelType]
     pi_context_window: int | None = None
@@ -549,18 +557,89 @@ class UserModelResponse(BaseModel):
     public_price_tiers: list[PublicModelPriceTierResponse]
 
 
+class ProviderModelCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    upstream_name: CatalogName
+    display_name: CatalogName | None = None
+    pricing_unit: Literal["money", "points"] = "money"
+    model_types: list[ModelType] | None = None
+    pi_context_window: int | None = Field(default=None, ge=1)
+    pi_max_tokens: int | None = Field(default=None, ge=1)
+    pi_reasoning: bool | None = None
+    input_price_per_million: Price | None = None
+    output_price_per_million: Price | None = None
+    cache_read_price_per_million: Price | None = None
+    cache_write_price_per_million: Price | None = None
+    cache_write_30m_price_per_million: Price | None = None
+    cache_write_12h_price_per_million: Price | None = None
+
+    @model_validator(mode="after")
+    def validate_types(self) -> ProviderModelCreate:
+        if self.model_types is not None:
+            self.model_types = normalized_model_types(self.model_types)
+        return self
+
+
+class ProviderModelUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: CatalogName | None = None
+    pricing_unit: Literal["money", "points"] | None = None
+    model_types: list[ModelType] | None = None
+    pi_context_window: int | None = Field(default=None, ge=1)
+    pi_max_tokens: int | None = Field(default=None, ge=1)
+    pi_reasoning: bool | None = None
+    input_price_per_million: Price | None = None
+    output_price_per_million: Price | None = None
+    cache_read_price_per_million: Price | None = None
+    cache_write_price_per_million: Price | None = None
+    cache_write_30m_price_per_million: Price | None = None
+    cache_write_12h_price_per_million: Price | None = None
+
+    @model_validator(mode="after")
+    def validate_types(self) -> ProviderModelUpdate:
+        if self.model_types is not None:
+            self.model_types = normalized_model_types(self.model_types)
+        if "pricing_unit" in self.model_fields_set and self.pricing_unit is None:
+            raise ValueError("pricing_unit cannot be null")
+        return self
+
+
+class ProviderModelResponse(ProviderModelCreate):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    provider_id: int
+
+
+class ProviderModelPublicCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    canonical_name: CatalogName
+    display_name: CatalogName
+    category: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
+    ] = "custom"
+    input_price_per_million: Price = Field(ge=0)
+    output_price_per_million: Price = Field(ge=0)
+    model_type: ModelType = ModelType.TEXT
+
+
 class ModelRouteCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     model_id: int = Field(ge=1)
-    provider_id: int = Field(ge=1)
-    upstream_model: CatalogName
+    provider_model_id: int | None = Field(default=None, ge=1)
+    provider_id: int | None = Field(default=None, ge=1)
+    upstream_model: CatalogName | None = None
     weight: int = Field(default=100, ge=1, le=10000)
     enabled: bool = True
 
 
 class ModelRouteUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    provider_model_id: int | None = Field(default=None, ge=1)
 
     model_id: int | None = Field(default=None, ge=1)
     provider_id: int | None = Field(default=None, ge=1)
@@ -570,6 +649,7 @@ class ModelRouteUpdate(BaseModel):
 
 
 class ModelRouteResponse(BaseModel):
+    provider_model_id: int | None = None
     id: int
     model_id: int
     provider_id: int

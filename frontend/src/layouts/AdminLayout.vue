@@ -53,6 +53,7 @@ const navigation: NavigationItem[] = [
   { route: '/billing-statistics', label: '账单统计', icon: CreditCard },
   { route: '/providers', label: '供应商管理', icon: Connection, requiresAdmin: true },
   { route: '/models', label: '模型管理', userLabel: '可用模型', icon: Operation },
+  { route: '/model-price-comparison', label: '价格对比', icon: DataAnalysis, requiresAdmin: true },
   { route: '/users', label: '用户管理', icon: User, requiresAdmin: true },
   { route: '/api-keys', label: '接口密钥', icon: Key },
   { route: '/request-logs', label: '请求日志', icon: Document },

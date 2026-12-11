@@ -37,6 +37,27 @@ def test_cross_protocol_request_without_limit_uses_configured_claude_default() -
     assert encoded["max_tokens"] == 3072
 
 
+def test_converted_plain_text_response_uses_claude_content_blocks() -> None:
+    response = OpenAIAdapter().decode_response(
+        {
+            "id": "chatcmpl-tool-followup",
+            "model": "upstream",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "The tool says rainy."},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2},
+        }
+    )
+
+    assert ClaudeAdapter().encode_response(response)["content"] == [
+        {"type": "text", "text": "The tool says rainy."}
+    ]
+
+
 @pytest.mark.parametrize(
     ("native", "canonical"),
     [

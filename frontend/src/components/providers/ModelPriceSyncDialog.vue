@@ -274,6 +274,7 @@ onBeforeUnmount(() => {
 
         <ElTable
           :data="result.rows"
+          row-key="provider_model_id"
           data-test="price-sync-table"
           class="price-table"
           max-height="24rem"
@@ -281,7 +282,7 @@ onBeforeUnmount(() => {
         >
           <ElTableColumn label="模型" min-width="200">
             <template #default="{ row }">
-              <span class="model__name">{{ row.model_name }}</span>
+              <span class="model__name" :data-provider-model-id="row.provider_model_id">{{ row.model_name }}</span>
               <span v-if="row.upstream_model !== row.model_name" class="model__upstream">
                 上游 {{ row.upstream_model }}
               </span>

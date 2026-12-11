@@ -10,7 +10,9 @@
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run",
     "test:watch": "vitest",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "mock:upstream": "node --experimental-strip-types e2e/support/run-mock-upstream.ts",
+    "test:mock": "node --experimental-strip-types --test e2e/support/mock-upstream-service.contract.ts"
   },
   "dependencies": {
     "@element-plus/icons-vue": "2.3.2",
@@ -27,6 +29,7 @@
     "@axe-core/playwright": "4.12.1",
     "@playwright/test": "1.61.1",
     "@types/node": "24.13.3",
+    "@types/ws": "8.18.1",
     "@vitejs/plugin-vue": "6.0.8",
     "@vue/test-utils": "2.4.11",
     "eslint": "9.39.5",
@@ -38,6 +41,7 @@
     "typescript-eslint": "8.65.0",
     "vite": "7.3.6",
     "vitest": "5.0.0",
-    "vue-tsc": "3.3.7"
+    "vue-tsc": "3.3.7",
+    "ws": "8.21.1"
   }
 }

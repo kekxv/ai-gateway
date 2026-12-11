@@ -6,7 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { listModelRoutes } from '@/api/models'
-import type { CurrentUser, ModelResponse, ModelRouteResponse, ProviderResponse } from '@/api/types'
+import type { CurrentUser, ModelResponse, ModelRouteResponse, ProviderResponse, ProviderModel } from '@/api/types'
 import RouteFormDrawer from '@/components/models/RouteFormDrawer.vue'
 import { useAuthStore } from '@/stores/auth'
 import ModelsView from '@/views/ModelsView.vue'
@@ -107,8 +107,23 @@ const providers: ProviderResponse[] = [
   },
 ]
 
+const providerModels: ProviderModel[] = [
+  [701, 11, 'gpt-4.1-2026-04-14'], [702, 12, 'gemini-2.5-pro'],
+  [703, 11, 'claude-opus-4-1'], [704, 11, 'native-name'],
+  [705, 11, 'pending-draft'], [706, 11, 'new-native-model'],
+  [707, 11, 'local-route'], [708, 11, 'locally-created-route'],
+].map(([id, provider_id, upstream_name]) => ({
+  id: Number(id), provider_id: Number(provider_id), upstream_name: String(upstream_name),
+  display_name: null, pricing_unit: 'money', model_types: null,
+  pi_context_window: null, pi_max_tokens: null, pi_reasoning: null,
+  input_price_per_million: null, output_price_per_million: null,
+  cache_read_price_per_million: null, cache_write_price_per_million: null,
+  cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null,
+}))
+
 const routeFixture: ModelRouteResponse = {
   id: 201,
+  provider_model_id: 701,
   model_id: 1,
   provider_id: 11,
   upstream_model: 'gpt-4.1-2026-04-14',
@@ -125,6 +140,7 @@ const routeFixture: ModelRouteResponse = {
 const closedRoute: ModelRouteResponse = {
   ...routeFixture,
   id: 202,
+  provider_model_id: 702,
   provider_id: 12,
   upstream_model: 'gemini-2.5-pro',
   source: 'manual',
@@ -138,6 +154,7 @@ const closedRoute: ModelRouteResponse = {
 const openRoute: ModelRouteResponse = {
   ...routeFixture,
   id: 203,
+  provider_model_id: 703,
   model_id: 2,
   upstream_model: 'claude-opus-4-1',
   runtime_state: 'open',
@@ -194,6 +211,9 @@ function useCatalog(
   server.use(
     http.get('/admin/models', () => HttpResponse.json(models)),
     http.get('/admin/providers', () => HttpResponse.json(providerList)),
+    http.get('/admin/providers/:providerId/models', ({ params }) => HttpResponse.json(
+      providerModels.filter(item => item.provider_id === Number(params.providerId)),
+    )),
     http.get('/admin/model-routes', ({ request }) => {
       const url = new URL(request.url)
       if (onRouteList !== undefined) return HttpResponse.json(onRouteList(url))
@@ -226,14 +246,15 @@ describe('加权模型路由管理', () => {
         model: models[0] ?? null,
         route: null,
         providers,
+        providerModels,
         submitting: false,
       },
       attachTo: document.body,
     })
     await flushPromises()
 
-    expect(wrapper.text()).toContain('提供商原始模型名')
-    expect(wrapper.text()).toContain('别名在转发前会转换为这里填写的模型名')
+    expect(wrapper.text()).toContain('供应商模型')
+    expect(wrapper.text()).toContain('内部价格由供应商模型配置维护')
     wrapper.unmount()
   })
 
@@ -245,6 +266,7 @@ describe('加权模型路由管理', () => {
         model: models[0] ?? null,
         route: null,
         providers,
+        providerModels,
         submitting: false,
         onSubmit,
       },
@@ -257,14 +279,13 @@ describe('加权模型路由管理', () => {
     expect(wrapper.find('[data-test="route-protocol"]').exists()).toBe(false)
 
     await providerSelect.setValue('12')
-    await wrapper.get('[data-test="route-upstream-model"]').setValue('gemini-2.5-pro')
+    await wrapper.get('[data-test="route-provider-model"]').setValue('702')
     await wrapper.get('[data-test="route-weight"] input').setValue('500')
     await wrapper.get('[data-test="route-submit"]').trigger('click')
 
     expect(onSubmit).toHaveBeenCalledWith({
       model_id: 1,
-      provider_id: 12,
-      upstream_model: 'gemini-2.5-pro',
+      provider_model_id: 702,
       weight: 500,
       enabled: true,
     })
@@ -279,6 +300,7 @@ describe('加权模型路由管理', () => {
         model: models[0] ?? null,
         route: routeFixture,
         providers,
+        providerModels,
         submitting: false,
         onSubmit,
       },
@@ -287,10 +309,11 @@ describe('加权模型路由管理', () => {
     await flushPromises()
 
     await wrapper.get('[data-test="route-provider"]').setValue('12')
+    await wrapper.get('[data-test="route-provider-model"]').setValue('702')
     await wrapper.get('[data-test="route-submit"]').trigger('click')
 
     expect(onSubmit).toHaveBeenCalledWith({
-      provider_id: 12,
+      provider_model_id: 702,
     })
     wrapper.unmount()
   })
@@ -312,7 +335,6 @@ describe('加权模型路由管理', () => {
 
     expect(wrapper.get('[data-test="route-provider"]').attributes('aria-label')).toBe('供应商')
     expect(wrapper.find('[data-test="route-protocol"]').exists()).toBe(false)
-    await wrapper.get('[data-test="route-upstream-model"]').setValue('native-name')
     await wrapper.get('[data-test="route-submit"]').trigger('click')
     await waitForFormErrors()
 
@@ -345,6 +367,7 @@ describe('加权模型路由管理', () => {
         model: models[0] ?? null,
         route: null,
         providers,
+        providerModels,
         submitting: false,
         onSubmit,
       },
@@ -352,7 +375,7 @@ describe('加权模型路由管理', () => {
     })
     await flushPromises()
 
-    await wrapper.get('[data-test="route-upstream-model"]').setValue('native-name')
+    await wrapper.get('[data-test="route-provider-model"]').setValue('704')
     const weight = wrapper.get('[data-test="route-weight"] input')
     await weight.setValue('1.5')
     await wrapper.get('[data-test="route-submit"]').trigger('click')
@@ -637,20 +660,21 @@ describe('加权模型路由管理', () => {
         model: models[0] ?? null,
         route: routeFixture,
         providers,
+        providerModels,
         submitting: false,
       },
       attachTo: document.body,
     })
     await flushPromises()
-    await wrapper.get('[data-test="route-upstream-model"]').setValue('pending-draft')
+    await wrapper.get('[data-test="route-provider-model"]').setValue('705')
 
     await wrapper.setProps({ submitting: true })
     await wrapper.setProps({ model: models[1] ?? null, route: closedRoute })
     await wrapper.setProps({ modelValue: false })
 
-    expect(wrapper.get('[data-test="route-upstream-model"]').element).toHaveProperty(
+    expect(wrapper.get('[data-test="route-provider-model"]').element).toHaveProperty(
       'value',
-      'pending-draft',
+      '705',
     )
     wrapper.unmount()
   })
@@ -753,7 +777,7 @@ describe('加权模型路由管理', () => {
     expect(wrapper.get('[data-test="route-count-1"]').text()).toBe('2')
     await wrapper.get('[data-test="create-route-1"]').trigger('click')
     const drawer = wrapper.getComponent(RouteFormDrawer)
-    await drawer.get('[data-test="route-upstream-model"]').setValue('new-native-model')
+    await drawer.get('[data-test="route-provider-model"]').setValue('706')
     await drawer.get('[data-test="route-submit"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-test="route-count-1"]').text()).toBe('3')
@@ -806,7 +830,7 @@ describe('加权模型路由管理', () => {
 
     await wrapper.get('[data-test="create-route-1"]').trigger('click')
     const drawer = wrapper.getComponent(RouteFormDrawer)
-    await drawer.get('[data-test="route-upstream-model"]').setValue('local-route')
+    await drawer.get('[data-test="route-provider-model"]').setValue('707')
     const view = wrapper.vm as unknown as { load: () => Promise<void> }
     const staleLoad = view.load()
     await flushPromises()
@@ -847,7 +871,7 @@ describe('加权模型路由管理', () => {
     )
     await wrapper.get('[data-test="create-route-1"]').trigger('click')
     const drawer = wrapper.getComponent(RouteFormDrawer)
-    await drawer.get('[data-test="route-upstream-model"]').setValue('locally-created-route')
+    await drawer.get('[data-test="route-provider-model"]').setValue('708')
     const view = wrapper.vm as unknown as { load: () => Promise<void> }
     const staleLoad = view.load()
     await flushPromises()

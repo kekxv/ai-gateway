@@ -12,7 +12,7 @@ import orjson
 from fastapi import APIRouter, Body, Depends, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -24,7 +24,7 @@ from ai_gateway.catalog.discovery import discover_models, discovery_url
 from ai_gateway.core.config import Settings, get_settings
 from ai_gateway.core.enums import Protocol, RouteSource
 from ai_gateway.core.logging import sanitize_log_event
-from ai_gateway.db.models import Model, ModelRoute, Provider, ProviderProtocol, User
+from ai_gateway.db.models import ModelRoute, Provider, ProviderModel, ProviderProtocol, User
 from ai_gateway.db.session import get_session
 
 router = APIRouter(prefix="/admin/providers", tags=["admin-providers"])
@@ -57,6 +57,7 @@ class ModelSyncResult:
     updated_routes: int
     disabled_routes: int
     prices_filled: int = 0
+    created_provider_models: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,25 +241,33 @@ async def sync_provider_models(
 
     discovered_by_protocol: dict[int, list[str]] = {}
     provider_protocol = _preferred_discovery_protocol(provider.protocols)
-    if provider_protocol is not None:
-        discovery_protocol = _discovery_snapshot(provider_protocol)
-        if release_connection_before_discovery:
-            await session.commit()
-        url = discovery_url(discovery_protocol)
-        client = await http_client_factory.client_for(
-            url,
+    if provider_protocol is None:
+        return ModelSyncResult(
             provider_id=provider_id,
-            proxy_config_encrypted=discovery_protocol.provider.proxy_config_encrypted,
+            discovered_models=0,
+            created_models=0,
+            created_routes=0,
+            updated_routes=0,
+            disabled_routes=0,
         )
-        discovered = await discover_models(
-            discovery_protocol,
-            client=client,
-            settings=settings,
-        )
-        # Filter to selected models if specified
-        if selected_models:
-            discovered = [m for m in discovered if m in selected_models]
-        discovered_by_protocol[discovery_protocol.id] = discovered
+    discovery_protocol = _discovery_snapshot(provider_protocol)
+    if release_connection_before_discovery:
+        await session.commit()
+    url = discovery_url(discovery_protocol)
+    client = await http_client_factory.client_for(
+        url,
+        provider_id=provider_id,
+        proxy_config_encrypted=discovery_protocol.provider.proxy_config_encrypted,
+    )
+    discovered = await discover_models(
+        discovery_protocol,
+        client=client,
+        settings=settings,
+    )
+    # Filter to selected models if specified
+    if selected_models:
+        discovered = [m for m in discovered if m in selected_models]
+    discovered_by_protocol[discovery_protocol.id] = discovered
 
     synced: ModelSyncResult | None = None
     for attempt in range(_SYNC_WRITE_ATTEMPTS):
@@ -271,16 +280,19 @@ async def sync_provider_models(
                 selected_models=selected_models,
             )
             break
-        except IntegrityError:
+        except (IntegrityError, OperationalError) as exc:
             await session.rollback()
-            if attempt == _SYNC_WRITE_ATTEMPTS - 1:
+            original = exc.orig
+            retryable = isinstance(exc, IntegrityError) or (
+                original is not None
+                and bool(getattr(original, "args", ()))
+                and original.args[0] in (1205, 1213)
+            )
+            if not retryable or attempt == _SYNC_WRITE_ATTEMPTS - 1:
                 raise
     if synced is None:
         raise AssertionError("unreachable")
 
-    # Upstreams that publish new-api style ratios also get their empty model prices filled in.
-    # Only prices that were never configured are touched, and a provider without a price list
-    # must not fail the model sync.
     filled = await fill_missing_model_prices(
         provider_id,
         session=session,
@@ -362,84 +374,76 @@ async def _apply_discovered_models(
     all_names = {
         name for discovered_names in discovered_by_protocol.values() for name in discovered_names
     }
-    models_by_name = await _models_by_discovered_name(session, all_names)
-    created_models = 0
+    existing = {
+        model.upstream_name: model
+        for model in await session.scalars(
+            select(ProviderModel).where(ProviderModel.provider_id == provider_id)
+        )
+    }
+    created = 0
     for name in sorted(all_names):
-        if name not in models_by_name:
-            model = Model(canonical_name=name, display_name=name)
-            session.add(model)
-            models_by_name[name] = model
-            created_models += 1
-    if created_models:
-        await session.flush()
+        if name not in existing:
+            session.add(ProviderModel(provider_id=provider_id, upstream_name=name))
+            created += 1
 
-    existing_routes = list(
-        await session.scalars(select(ModelRoute).where(ModelRoute.provider_id == provider_id))
+    await session.flush()
+    provider_models = {
+        model.upstream_name: model
+        for model in await session.scalars(
+            select(ProviderModel).where(ProviderModel.provider_id == provider_id)
+        )
+    }
+    routes = list(
+        await session.scalars(
+            select(ModelRoute)
+            .options(selectinload(ModelRoute.model))
+            .where(
+                ModelRoute.provider_id == provider_id,
+                ModelRoute.source == RouteSource.DISCOVERED,
+            )
+        )
     )
-    routes_by_model_id = {route.model_id: route for route in existing_routes}
-    seen_model_ids: set[int] = set()
-    created_routes = 0
-    updated_routes = 0
-
-    for discovered_names in discovered_by_protocol.values():
-        for upstream_name in discovered_names:
-            model = models_by_name[upstream_name]
-            if model.id in seen_model_ids:
-                continue
-            seen_model_ids.add(model.id)
-            route = routes_by_model_id.get(model.id)
-            if route is None:
-                route = ModelRoute(
-                    model_id=model.id,
-                    provider_id=provider_id,
-                    upstream_model=upstream_name,
-                    enabled=True,
-                    source=RouteSource.DISCOVERED,
-                )
-                session.add(route)
-                routes_by_model_id[model.id] = route
-                created_routes += 1
-            elif route.source is RouteSource.DISCOVERED:
-                if route.upstream_model != upstream_name or (
-                    not route.enabled and not route.manually_disabled
-                ):
-                    updated_routes += 1
-                route.upstream_model = upstream_name
-                if not route.manually_disabled:
-                    route.enabled = True
-
+    selected = set(selected_models) if selected_models else None
     disabled_routes = 0
-    # Only disable routes for models that were discovered but not selected
-    # If selected_models is provided, don't disable existing routes for non-selected models
-    if selected_models is None:
-        for route in existing_routes:
-            if (
-                route.source is RouteSource.DISCOVERED
-                and route.model_id not in seen_model_ids
-                and route.enabled
-            ):
-                route.enabled = False
-                disabled_routes += 1
+    updated_routes = 0
+    for route in routes:
+        route_name = route.upstream_model
+        if route.provider_model_id is not None:
+            linked = await session.get(ProviderModel, route.provider_model_id)
+            if linked is not None and linked.provider_id == provider_id:
+                route_name = linked.upstream_name
+        # Canonical names identify only legacy discovered routes without a provider-model link.
+        # Linked routes keep upstream identity even if another upstream shares the public name.
+        if route.provider_model_id is None and route.model.canonical_name in all_names:
+            route_name = route.model.canonical_name
+        if (
+            selected is not None
+            and route_name not in selected
+            and route.upstream_model not in selected
+        ):
+            continue
+        if route_name in all_names:
+            target = provider_models[route_name]
+            changed = route.provider_model_id != target.id or route.upstream_model != route_name
+            route.provider_model_id = target.id
+            route.upstream_model = route_name
+            if not route.manually_disabled and not route.enabled:
+                route.enabled = True
+                changed = True
+            if changed:
+                updated_routes += 1
+        elif selected is None and not route.manually_disabled and route.enabled:
+            route.enabled = False
+            disabled_routes += 1
 
     provider.last_model_sync_at = clock()
     await session.commit()
     return ModelSyncResult(
         provider_id=provider_id,
         discovered_models=len(all_names),
-        created_models=created_models,
-        created_routes=created_routes,
+        created_models=0,
+        created_routes=0,
         updated_routes=updated_routes,
         disabled_routes=disabled_routes,
+        created_provider_models=created,
     )
-
-
-async def _models_by_discovered_name(
-    session: AsyncSession,
-    names: set[str],
-) -> dict[str, Model]:
-    if not names:
-        return {}
-    canonical_models = list(
-        await session.scalars(select(Model).where(Model.canonical_name.in_(names)))
-    )
-    return {model.canonical_name: model for model in canonical_models}

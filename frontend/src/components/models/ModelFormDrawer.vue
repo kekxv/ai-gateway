@@ -88,6 +88,7 @@ const signedScientificZeroPattern = /^[+-]?0+(?:\.0+)?[eE][+-]?\d+$/
 const scientificDecimalPattern = /^\+?(\d+)(?:\.(\d+))?[eE]([+-]?)(\d+)$/
 const canonicalName = ref('')
 const displayName = ref('')
+const category = ref('custom')
 const modelTypes = ref<ModelType[]>(['text'])
 const piContextWindow = ref<number | null>(null)
 const piMaxTokens = ref<number | null>(null)
@@ -233,6 +234,7 @@ function resetErrors(): void {
 function clearDraft(): void {
   canonicalName.value = ''
   displayName.value = ''
+  category.value = 'custom'
   modelTypes.value = ['text']
   piContextWindow.value = null
   piMaxTokens.value = null
@@ -255,6 +257,7 @@ function resetForm(): void {
   const model = props.model
   canonicalName.value = model?.canonical_name ?? ''
   displayName.value = model?.display_name ?? ''
+  category.value = model?.category ?? 'custom'
   modelTypes.value = model === null ? ['text'] : responseModelTypes(model)
   piContextWindow.value = model?.pi_context_window ?? null
   piMaxTokens.value = model?.pi_max_tokens ?? null
@@ -582,6 +585,7 @@ function submitForm(): void {
     emit('submit', {
       canonical_name: canonical,
       display_name: display,
+      ...(category.value.trim() === '' || category.value.trim() === 'custom' ? {} : { category: category.value.trim() }),
       model_types: modelTypes.value,
       ...(piContextWindow.value === null ? {} : { pi_context_window: piContextWindow.value }),
       ...(piMaxTokens.value === null ? {} : { pi_max_tokens: piMaxTokens.value }),
@@ -607,6 +611,7 @@ function submitForm(): void {
   const payload: ModelUpdate = {}
   if (canonical !== model.canonical_name) payload.canonical_name = canonical
   if (display !== model.display_name) payload.display_name = display
+  if (category.value.trim() !== (model.category ?? 'custom')) payload.category = category.value.trim() || 'custom'
   if (modelTypes.value.join(',') !== responseModelTypes(model).join(',')) {
     payload.model_types = modelTypes.value
   }
@@ -685,6 +690,10 @@ function submitForm(): void {
             :error="displayNameError"
           >
             <ElInput v-model="displayName" data-test="model-display-name" maxlength="255" />
+          </ElFormItem>
+          <ElFormItem label="模型分类" data-validation="model-category">
+            <ElInput v-model="category" data-test="model-category" list="public-model-category-options" maxlength="64" placeholder="选择或输入自定义分类" />
+            <datalist id="public-model-category-options"><option v-for="item in ['openai', 'ollama', 'claude', 'gemini', 'custom']" :key="item" :value="item" /></datalist>
           </ElFormItem>
           <ElFormItem
             data-validation="model-input-price"

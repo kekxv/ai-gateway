@@ -5,7 +5,6 @@ import {
   ElDrawer,
   ElForm,
   ElFormItem,
-  ElInput,
   ElInputNumber,
   ElSwitch,
 } from 'element-plus'
@@ -24,6 +23,7 @@ import type {
   ModelRouteResponse,
   ModelRouteUpdate,
   ProviderResponse,
+  ProviderModel,
 } from '@/api/types'
 
 const props = defineProps<{
@@ -31,6 +31,7 @@ const props = defineProps<{
   model: ModelResponse | null
   route: ModelRouteResponse | null
   providers: ProviderResponse[]
+  providerModels?: ProviderModel[]
   submitting: boolean
 }>()
 
@@ -40,7 +41,6 @@ const emit = defineEmits<{
 }>()
 
 const providerId = ref<number | null>(null)
-const upstreamModel = ref('')
 const weight = ref<number | null>(100)
 const enabled = ref(true)
 const providerError = ref('')
@@ -53,6 +53,10 @@ const drawerTitle = computed(() => (editing.value ? '编辑模型路由' : '新�
 const selectedProvider = computed(
   () => props.providers.find((provider) => provider.id === providerId.value) ?? null,
 )
+const availableProviderModels = computed(() =>
+  (props.providerModels ?? []).filter(item => item.provider_id === providerId.value),
+)
+const providerModelId = ref<number | null>(null)
 
 function resetErrors(): void {
   providerError.value = ''
@@ -62,7 +66,7 @@ function resetErrors(): void {
 
 function clearDraft(): void {
   providerId.value = null
-  upstreamModel.value = ''
+  providerModelId.value = null
   weight.value = 100
   enabled.value = true
   resetErrors()
@@ -71,7 +75,7 @@ function clearDraft(): void {
 function resetForm(): void {
   const route = props.route
   providerId.value = route?.provider_id ?? props.providers[0]?.id ?? null
-  upstreamModel.value = route?.upstream_model ?? ''
+  providerModelId.value = route?.provider_model_id ?? null
   weight.value = route?.weight ?? 100
   enabled.value = route?.enabled ?? true
   resetErrors()
@@ -126,8 +130,8 @@ function submitForm(): void {
   if (providerId.value === null || selectedProvider.value === null) {
     providerError.value = '请选择供应商'
   }
-  if (upstreamModel.value.trim() === '') {
-    upstreamModelError.value = '请输入提供商原始模型名'
+  if (providerModelId.value === null || !availableProviderModels.value.some(item => item.id === providerModelId.value)) {
+    upstreamModelError.value = '请选择供应商模型'
   }
   if (typeof weight.value !== 'number' || !Number.isInteger(weight.value) || weight.value < 1 || weight.value > 10000) {
     weightError.value = '请输入 1 到 10000 的整数'
@@ -136,7 +140,7 @@ function submitForm(): void {
   let invalidSelector: string | null = null
   if (providerError.value !== '') invalidSelector = '[data-validation="route-provider"] select'
   else if (upstreamModelError.value !== '') {
-    invalidSelector = '[data-validation="route-upstream-model"] input'
+    invalidSelector = '[data-validation="route-upstream-model"] select'
   } else if (weightError.value !== '') invalidSelector = '[data-validation="route-weight"] input'
   if (invalidSelector !== null) {
     void focusInvalidField(invalidSelector)
@@ -145,17 +149,16 @@ function submitForm(): void {
   if (
     model === null ||
     providerId.value === null ||
-    weight.value === null
+    weight.value === null ||
+    providerModelId.value === null
   ) {
     return
   }
 
-  const upstream = upstreamModel.value.trim()
   if (!editing.value) {
     emit('submit', {
       model_id: model.id,
-      provider_id: providerId.value,
-      upstream_model: upstream,
+      provider_model_id: providerModelId.value,
       weight: weight.value,
       enabled: enabled.value,
     })
@@ -165,8 +168,9 @@ function submitForm(): void {
   const route = props.route
   if (route === null) return
   const payload: ModelRouteUpdate = {}
-  if (providerId.value !== route.provider_id) payload.provider_id = providerId.value
-  if (upstream !== route.upstream_model) payload.upstream_model = upstream
+  if (providerModelId.value !== route.provider_model_id) {
+    payload.provider_model_id = providerModelId.value
+  }
   if (weight.value !== route.weight) payload.weight = weight.value
   if (enabled.value !== route.enabled) payload.enabled = enabled.value
   emit('submit', payload)
@@ -215,16 +219,15 @@ function submitForm(): void {
 
         <ElFormItem
           data-validation="route-upstream-model"
-          label="提供商原始模型名"
+          label="供应商模型"
           :error="upstreamModelError"
         >
-          <ElInput
-            v-model="upstreamModel"
-            data-test="route-upstream-model"
-            maxlength="255"
-            placeholder="例如：gpt-4.1-2026-04-14"
-          />
-          <p class="field-help">别名在转发前会转换为这里填写的模型名。</p>
+          <select v-model.number="providerModelId" data-test="route-provider-model" aria-label="供应商模型" :disabled="submitting || availableProviderModels.length === 0">
+            <option :value="null">请选择</option>
+            <option v-for="item in availableProviderModels" :key="item.id" :value="item.id">{{ item.display_name || item.upstream_name }} ({{ item.upstream_name }})</option>
+          </select>
+          <p v-if="availableProviderModels.length === 0" class="field-help">该供应商暂无模型，请先到供应商详情添加或同步。</p>
+          <p v-else class="field-help">模型名称及内部价格由供应商模型配置维护。</p>
         </ElFormItem>
 
         <div class="form-grid">

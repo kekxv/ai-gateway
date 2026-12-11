@@ -55,11 +55,8 @@ from ai_gateway.core.enums import Protocol
 from ai_gateway.core.logging import sanitize_log_event
 from ai_gateway.core.security import decrypt_secret
 from ai_gateway.db.models import (
-    Model,
-    ModelPriceTier,
-    ModelRoute,
-    ModelTimePriceRule,
     Provider,
+    ProviderModel,
     ProviderProtocol,
     User,
 )
@@ -106,9 +103,9 @@ class PriceGroupNotFoundError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class _PriceSyncTarget:
-    """A model routed through the provider, with the state needed to decide writes."""
+    """A provider model with the state needed to decide internal price writes."""
 
-    model_id: int
+    provider_model_id: int
     model_name: str
     upstream_model: str
     has_prices: bool
@@ -259,7 +256,11 @@ async def sync_provider_model_prices(
     )
     stored_multiplier = Decimal(str(provider.cost_multiplier))
     if pending:
-        models = list(await session.scalars(select(Model).where(Model.id.in_(sorted(pending)))))
+        models = list(
+            await session.scalars(
+                select(ProviderModel).where(ProviderModel.id.in_(sorted(pending)))
+            )
+        )
         for model in models:
             input_price, output_price = pending[model.id]
             model.input_price_per_million = input_price
@@ -428,7 +429,10 @@ def _plan_price_updates(
             continue
         if entry.input_price_per_million is None or entry.output_price_per_million is None:
             continue
-        pending[target.model_id] = (entry.input_price_per_million, entry.output_price_per_million)
+        pending[target.provider_model_id] = (
+            entry.input_price_per_million,
+            entry.output_price_per_million,
+        )
     return (
         _PriceSyncCounts(
             updated=counts[STATUS_UPDATED],
@@ -462,7 +466,7 @@ def _result_rows(
         entry = upstream_models.get(target.upstream_model)
         rows.append(
             ProviderModelPriceRow(
-                model_id=target.model_id,
+                provider_model_id=target.provider_model_id,
                 model_name=target.model_name,
                 upstream_model=target.upstream_model,
                 status=_target_status(target, entry),
@@ -546,66 +550,37 @@ async def _load_context(
 
 
 async def _load_targets(session: AsyncSession, provider_id: int) -> list[_PriceSyncTarget]:
-    rows = (
-        await session.execute(
-            select(
-                ModelRoute.model_id,
-                ModelRoute.upstream_model,
-                Model.canonical_name,
-                Model.input_price_per_million,
-                Model.output_price_per_million,
-                Model.cache_read_price_per_million,
-                Model.cache_write_price_per_million,
-                Model.cache_write_30m_price_per_million,
-                Model.cache_write_12h_price_per_million,
+    models = (
+        await session.scalars(
+            select(ProviderModel)
+            .where(
+                ProviderModel.provider_id == provider_id,
             )
-            .join(Model, Model.id == ModelRoute.model_id)
-            .where(ModelRoute.provider_id == provider_id)
-            .order_by(ModelRoute.model_id)
+            .order_by(ProviderModel.id)
         )
     ).all()
-    if not rows:
-        return []
-    model_ids = [int(row.model_id) for row in rows]
-    custom_ids = await _custom_pricing_model_ids(session, model_ids)
     return [
         _PriceSyncTarget(
-            model_id=int(row.model_id),
-            model_name=str(row.canonical_name),
-            upstream_model=str(row.upstream_model),
+            provider_model_id=model.id,
+            model_name=model.display_name or model.upstream_name,
+            upstream_model=model.upstream_name,
             has_prices=any(
-                value is not None and Decimal(str(value)) != 0
-                for value in (
-                    row.input_price_per_million,
-                    row.output_price_per_million,
-                    row.cache_read_price_per_million,
-                    row.cache_write_price_per_million,
-                    row.cache_write_30m_price_per_million,
-                    row.cache_write_12h_price_per_million,
+                getattr(model, name) is not None
+                for name in (
+                    "input_price_per_million",
+                    "output_price_per_million",
+                    "cache_read_price_per_million",
+                    "cache_write_price_per_million",
+                    "cache_write_30m_price_per_million",
+                    "cache_write_12h_price_per_million",
                 )
             ),
-            has_custom_pricing=int(row.model_id) in custom_ids,
-            current_input_price_per_million=Decimal(str(row.input_price_per_million)),
-            current_output_price_per_million=Decimal(str(row.output_price_per_million)),
+            has_custom_pricing=model.pricing_unit == "points",
+            current_input_price_per_million=model.input_price_per_million or Decimal("0"),
+            current_output_price_per_million=model.output_price_per_million or Decimal("0"),
         )
-        for row in rows
+        for model in models
     ]
-
-
-async def _custom_pricing_model_ids(session: AsyncSession, model_ids: list[int]) -> set[int]:
-    tier_ids = set(
-        await session.scalars(
-            select(ModelPriceTier.model_id).where(ModelPriceTier.model_id.in_(model_ids)).distinct()
-        )
-    )
-    rule_ids = set(
-        await session.scalars(
-            select(ModelTimePriceRule.model_id)
-            .where(ModelTimePriceRule.model_id.in_(model_ids))
-            .distinct()
-        )
-    )
-    return {int(model_id) for model_id in tier_ids | rule_ids}
 
 
 def _preferred_protocol(protocols: list[ProviderProtocol]) -> ProviderProtocol | None:

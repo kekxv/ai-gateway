@@ -9,6 +9,25 @@ from httpx import AsyncClient
 
 
 @pytest.mark.asyncio
+async def test_admin_model_category_round_trip(admin_client: AsyncClient) -> None:
+    created = await admin_client.post(
+        "/admin/models",
+        json={
+            "canonical_name": "categorized-model",
+            "display_name": "Categorized",
+            "category": "ollama",
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["category"] == "ollama"
+    updated = await admin_client.patch(
+        f"/admin/models/{created.json()['id']}", json={"category": "gemini"}
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["category"] == "gemini"
+
+
+@pytest.mark.asyncio
 async def test_admin_models_can_share_an_alias(admin_client: AsyncClient) -> None:
     """A shared alias must be assignable to more than one model."""
     model_a = await admin_client.post(

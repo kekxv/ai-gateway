@@ -44,10 +44,22 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '供应商管理', requiresAdmin: true },
       },
       {
+        path: 'providers/:providerId/models',
+        name: 'provider-models',
+        component: () => import('@/views/ProviderModelsView.vue'),
+        meta: { title: '供应商模型', requiresAdmin: true },
+      },
+      {
         path: 'models',
         name: 'models',
         component: () => import('@/views/ModelsView.vue'),
         meta: { title: '模型管理', userTitle: '可用模型' },
+      },
+      {
+        path: 'model-price-comparison',
+        name: 'model-price-comparison',
+        component: () => import('@/views/ModelPriceComparisonView.vue'),
+        meta: { title: '模型价格对比', requiresAdmin: true },
       },
       {
         path: 'users',

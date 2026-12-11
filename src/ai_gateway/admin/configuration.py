@@ -7,7 +7,15 @@ from typing import Annotated, Any, Literal, cast
 import orjson
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +27,7 @@ from ai_gateway.admin.provider_balance import (
     stored_balance_mapping,
     validate_balance_mapping,
 )
+from ai_gateway.admin.provider_models import ensure_provider_model
 from ai_gateway.auth.dependencies import admin_user
 from ai_gateway.auth.service import raise_auth_error
 from ai_gateway.catalog.balance import BalanceConfigError
@@ -31,6 +40,7 @@ from ai_gateway.catalog.schemas import (
     PriceMultiplier,
     ProviderBalanceConfigInput,
     ProviderCredentialObject,
+    ProviderModelCreate,
     ResponsesWebsocketUrl,
     RoutingStrategy,
     WebsocketUrl,
@@ -54,6 +64,7 @@ from ai_gateway.db.models import (
     ModelRoute,
     ModelTimePriceRule,
     Provider,
+    ProviderModel,
     ProviderProtocol,
     User,
 )
@@ -93,6 +104,10 @@ class CatalogProtocol(BaseModel):
         return self
 
 
+class CatalogProviderModel(ProviderModelCreate):
+    pass
+
+
 class CatalogProvider(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -116,6 +131,7 @@ class CatalogProvider(BaseModel):
     balance_auto_sync: bool = False
     balance_sync_interval_seconds: int | None = Field(default=None, ge=1)
     protocols: list[CatalogProtocol] = Field(default_factory=list)
+    provider_models: list[CatalogProviderModel] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -147,6 +163,9 @@ class CatalogModel(BaseModel):
 
     canonical_name: CatalogName
     display_name: CatalogName
+    category: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
+    ] = "custom"
     model_type: ModelType = ModelType.TEXT
     model_types: list[ModelType] = Field(default_factory=list)
     input_price_per_million: Price = Decimal("0")
@@ -182,7 +201,7 @@ class CatalogBundle(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     format: Literal["ai-gateway.catalog"]
-    version: Literal[1]
+    version: Literal[1, 2]
     providers: list[CatalogProvider] = Field(default_factory=list)
     models: list[CatalogModel] = Field(default_factory=list)
 
@@ -220,12 +239,22 @@ async def export_catalog_bundle(
             .order_by(Model.canonical_name)
         )
     ).all()
+    provider_models = list(await session.scalars(select(ProviderModel).order_by(ProviderModel.id)))
+    exported_providers = [
+        _catalog_provider(provider, settings, include_secrets) for provider in providers
+    ]
+    for item, provider in zip(exported_providers, providers):
+        item.provider_models = [
+            CatalogProviderModel.model_validate(
+                {key: getattr(model, key) for key in ProviderModelCreate.model_fields}
+            )
+            for model in provider_models
+            if model.provider_id == provider.id
+        ]
     return CatalogBundle(
         format="ai-gateway.catalog",
-        version=1,
-        providers=[
-            _catalog_provider(provider, settings, include_secrets) for provider in providers
-        ],
+        version=2,
+        providers=exported_providers,
         models=[_catalog_model(model) for model in models],
     )
 
@@ -241,7 +270,7 @@ async def export_configuration(
     return Response(
         content=orjson.dumps(_exact_json_numbers(bundle.model_dump())),
         media_type="application/json",
-        headers={"Content-Disposition": 'attachment; filename="ai-gateway-catalog-v1.json"'},
+        headers={"Content-Disposition": 'attachment; filename="ai-gateway-catalog-v2.json"'},
     )
 
 
@@ -423,6 +452,13 @@ async def _merge_catalog_bundle(
             protocol.enabled = protocol_payload.enabled
     await session.flush()
 
+    for provider_payload in bundle.providers:
+        provider = providers[provider_payload.name]
+        for item in provider_payload.provider_models:
+            target = await ensure_provider_model(session, provider.id, item.upstream_name)
+            for field_name, value in item.model_dump().items():
+                setattr(target, field_name, value)
+
     referenced_provider_names = {
         route.provider for model in bundle.models for route in model.routes
     }
@@ -461,6 +497,7 @@ async def _merge_catalog_bundle(
             model = Model(
                 canonical_name=model_payload.canonical_name,
                 display_name=model_payload.display_name,
+                category=model_payload.category,
             )
             session.add(model)
             models[model_payload.canonical_name] = model
@@ -468,6 +505,7 @@ async def _merge_catalog_bundle(
         else:
             models_updated += 1
         model.display_name = model_payload.display_name
+        model.category = model_payload.category
         model.model_types = model_payload.model_types
         model.model_type = model_payload.model_types[0]
         model.input_price_per_million = model_payload.input_price_per_million
@@ -531,6 +569,11 @@ async def _merge_catalog_bundle(
         model = models[model_payload.canonical_name]
         for route_payload in model_payload.routes:
             provider = providers[route_payload.provider]
+            provider_model = await ensure_provider_model(
+                session,
+                provider.id,
+                route_payload.upstream_model,
+            )
             route = await session.scalar(
                 select(ModelRoute).where(
                     ModelRoute.model_id == model.id,
@@ -542,6 +585,7 @@ async def _merge_catalog_bundle(
                     model_id=model.id,
                     provider_id=provider.id,
                     upstream_model=route_payload.upstream_model,
+                    provider_model_id=provider_model.id,
                     weight=route_payload.weight,
                     enabled=route_payload.enabled,
                     manually_disabled=(
@@ -561,6 +605,7 @@ async def _merge_catalog_bundle(
             else:
                 routes_updated += 1
                 route.upstream_model = route_payload.upstream_model
+                route.provider_model_id = provider_model.id
                 route.weight = route_payload.weight
                 route.enabled = route_payload.enabled
                 route.manually_disabled = (
@@ -583,6 +628,8 @@ async def _merge_catalog_bundle(
 async def _catalog_bundle_from_request(request: Request) -> CatalogBundle:
     try:
         payload = json.loads(await request.body(), parse_float=Decimal)
+        if isinstance(payload, dict) and payload.get("version") == 1:
+            payload["version"] = 2
         return CatalogBundle.model_validate(payload)
     except (json.JSONDecodeError, ValidationError) as exc:
         errors = exc.errors() if isinstance(exc, ValidationError) else []
@@ -742,6 +789,7 @@ def _catalog_model(model: Model) -> CatalogModel:
     return CatalogModel(
         canonical_name=model.canonical_name,
         display_name=model.display_name,
+        category=model.category,
         model_type=model.model_type,
         model_types=model.model_types,
         input_price_per_million=model.input_price_per_million,

@@ -9,18 +9,17 @@ from uuid import uuid4
 
 import httpx
 import orjson
-import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlalchemy.orm import joinedload
 
 from ai_gateway.admin.api_keys import rotate_api_key
 from ai_gateway.admin.model_sync import sync_provider_models
 from ai_gateway.billing.service import BillingService
 from ai_gateway.core.config import Settings
-from ai_gateway.core.enums import ApiKeyScope, Protocol, RouteRuntimeState, RouteSource
+from ai_gateway.core.enums import ApiKeyScope, Protocol, RouteRuntimeState
 from ai_gateway.core.security import encrypt_secret, hash_password
 from ai_gateway.db.base import Base
 from ai_gateway.db.models import (
@@ -30,6 +29,7 @@ from ai_gateway.db.models import (
     Model,
     ModelRoute,
     Provider,
+    ProviderModel,
     ProviderProtocol,
     User,
 )
@@ -120,12 +120,9 @@ def _settings() -> Settings:
     )
 
 
-async def test_concurrent_model_sync_creates_no_duplicate_discovered_routes(
+async def test_concurrent_model_sync_creates_no_duplicate_provider_models(
     test_engine: AsyncEngine,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ai_gateway.admin import model_sync as model_sync_module
-
     settings = _settings()
     sessions = async_sessionmaker(test_engine, expire_on_commit=False)
     suffix = uuid4().hex
@@ -147,27 +144,6 @@ async def test_concurrent_model_sync_creates_no_duplicate_discovered_routes(
         setup.add(provider)
         await setup.commit()
         provider_id = provider.id
-
-    original_lookup = model_sync_module._models_by_discovered_name
-    entered = 0
-    lock = asyncio.Lock()
-    ready = asyncio.Event()
-
-    async def synchronized_lookup(
-        session: AsyncSession,
-        names: set[str],
-    ) -> dict[str, Model]:
-        nonlocal entered
-        result = await original_lookup(session, names)
-        async with lock:
-            entered += 1
-            if entered == 2:
-                ready.set()
-        if entered <= 2:
-            await asyncio.wait_for(ready.wait(), timeout=2)
-        return result
-
-    monkeypatch.setattr(model_sync_module, "_models_by_discovered_name", synchronized_lookup)
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
@@ -196,19 +172,25 @@ async def test_concurrent_model_sync_creates_no_duplicate_discovered_routes(
                 )
 
         async with sessions() as check:
-            models = list(
-                await check.scalars(select(Model).where(Model.canonical_name == model_name))
+            provider_models = list(
+                await check.scalars(
+                    select(ProviderModel).where(
+                        ProviderModel.provider_id == provider_id,
+                        ProviderModel.upstream_name == model_name,
+                    )
+                )
             )
             routes = list(
                 await check.scalars(select(ModelRoute).where(ModelRoute.provider_id == provider_id))
             )
-        assert len(models) == 1
-        assert len(routes) == 1
-        assert routes[0].model_id == models[0].id
-        assert routes[0].source is RouteSource.DISCOVERED
+        assert len(provider_models) == 1
+        assert routes == []
     finally:
         async with sessions() as cleanup:
             await cleanup.execute(delete(ModelRoute).where(ModelRoute.provider_id == provider_id))
+            await cleanup.execute(
+                delete(ProviderModel).where(ProviderModel.provider_id == provider_id)
+            )
             await cleanup.execute(
                 delete(ProviderProtocol).where(ProviderProtocol.provider_id == provider_id)
             )

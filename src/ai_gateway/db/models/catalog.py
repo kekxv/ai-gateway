@@ -103,6 +103,11 @@ class Provider(Base):
         cascade="all, delete-orphan",
     )
     routes: Mapped[list[ModelRoute]] = relationship(back_populates="provider")
+    provider_models: Mapped[list[ProviderModel]] = relationship(
+        back_populates="provider",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
     api_key_links: Mapped[list[ApiKeyProvider]] = relationship(back_populates="provider")
 
 
@@ -137,12 +142,54 @@ class ProviderProtocol(Base):
     provider: Mapped[Provider] = relationship(back_populates="protocols")
 
 
+class ProviderModel(Base):
+    __tablename__ = "provider_models"
+    __table_args__ = (
+        UniqueConstraint("provider_id", "upstream_name", name="uq_provider_models_provider_name"),
+        Index("ix_provider_models_provider", "provider_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    provider_id: Mapped[int] = mapped_column(ForeignKey("providers.id", ondelete="CASCADE"))
+    upstream_name: Mapped[str] = mapped_column(String(255))
+    display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    pricing_unit: Mapped[str] = mapped_column(
+        Enum("money", "points", name="provider_model_pricing_unit"),
+        default="money",
+        server_default="money",
+    )
+    model_types: Mapped[list[ModelType] | None] = mapped_column(JSON, nullable=True)
+    pi_context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pi_max_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pi_reasoning: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    input_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+    output_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+    cache_read_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    cache_write_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    cache_write_30m_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    cache_write_12h_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+
+    provider: Mapped[Provider] = relationship(back_populates="provider_models")
+    routes: Mapped[list[ModelRoute]] = relationship(back_populates="provider_model")
+
+
 class Model(Base):
     __tablename__ = "models"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     canonical_name: Mapped[str] = mapped_column(String(255), unique=True)
     display_name: Mapped[str] = mapped_column(String(255))
+    category: Mapped[str] = mapped_column(
+        String(64), default="custom", server_default="custom", nullable=False
+    )
     model_type: Mapped[ModelType] = mapped_column(
         Enum(ModelType, name="model_type", values_callable=enum_values),
         default=ModelType.TEXT,
@@ -324,6 +371,9 @@ class ModelRoute(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     model_id: Mapped[int] = mapped_column(ForeignKey("models.id"))
     provider_id: Mapped[int] = mapped_column(ForeignKey("providers.id"))
+    provider_model_id: Mapped[int | None] = mapped_column(
+        ForeignKey("provider_models.id", ondelete="RESTRICT"), nullable=True
+    )
     upstream_model: Mapped[str] = mapped_column(String(255))
     weight: Mapped[int] = mapped_column(Integer, default=100, server_default=text("100"))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
@@ -351,3 +401,4 @@ class ModelRoute(Base):
 
     model: Mapped[Model] = relationship(back_populates="routes")
     provider: Mapped[Provider] = relationship(back_populates="routes")
+    provider_model: Mapped[ProviderModel | None] = relationship(back_populates="routes")

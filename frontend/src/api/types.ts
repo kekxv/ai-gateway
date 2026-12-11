@@ -450,12 +450,42 @@ export interface ModelSyncResult {
   updated_routes: number
   disabled_routes: number
   prices_filled: number
+  created_provider_models: number
+}
+
+export interface ProviderModel {
+  id: number
+  provider_id: number
+  upstream_name: string
+  display_name: string | null
+  pricing_unit: 'money' | 'points'
+  model_types: ModelType[] | null
+  pi_context_window: number | null
+  pi_max_tokens: number | null
+  pi_reasoning: boolean | null
+  input_price_per_million: string | null
+  output_price_per_million: string | null
+  cache_read_price_per_million: string | null
+  cache_write_price_per_million: string | null
+  cache_write_30m_price_per_million: string | null
+  cache_write_12h_price_per_million: string | null
+}
+
+export type ProviderModelCreate = Omit<ProviderModel, 'id' | 'provider_id'>
+export type ProviderModelUpdate = Partial<ProviderModelCreate>
+export interface ProviderModelPublicCreate {
+  canonical_name: string
+  display_name: string
+  input_price_per_million: string
+  output_price_per_million: string
+  model_type?: ModelType
+  category?: string
 }
 
 export type ModelPriceSyncStatus = 'updated' | 'priced' | 'fixed_price' | 'unlisted'
 
 export interface ProviderModelPriceRow {
-  model_id: number
+  provider_model_id: number
   model_name: string
   upstream_model: string
   status: ModelPriceSyncStatus
@@ -564,6 +594,7 @@ export interface PublicModelPriceTierResponse {
 export interface ModelCreate {
   canonical_name: string
   display_name: string
+  category?: string
   model_types?: ModelType[]
   pi_context_window?: number | null
   pi_max_tokens?: number | null
@@ -586,6 +617,7 @@ export interface ModelCreate {
 export interface ModelUpdate {
   canonical_name?: string | null
   display_name?: string | null
+  category?: string | null
   model_types?: ModelType[] | null
   pi_context_window?: number | null
   pi_max_tokens?: number | null
@@ -615,6 +647,7 @@ export interface ModelResponse {
   id: number
   canonical_name: string
   display_name: string
+  category?: string
   model_types?: ModelType[]
   pi_context_window?: number | null
   pi_max_tokens?: number | null
@@ -638,14 +671,16 @@ export interface ModelResponse {
 }
 
 export interface ModelRouteCreate {
+  provider_model_id?: number
   model_id: number
-  provider_id: number
-  upstream_model: string
+  provider_id?: number
+  upstream_model?: string
   weight?: number
   enabled?: boolean
 }
 
 export interface ModelRouteUpdate {
+  provider_model_id?: number
   model_id?: number | null
   provider_id?: number | null
   upstream_model?: string | null
@@ -654,6 +689,7 @@ export interface ModelRouteUpdate {
 }
 
 export interface ModelRouteResponse {
+  provider_model_id?: number | null
   id: number
   model_id: number
   provider_id: number

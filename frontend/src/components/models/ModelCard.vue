@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Edit, Delete, Plus, CopyDocument, Check, SwitchButton } from '@element-plus/icons-vue'
-import { ElButton, ElCheckbox, ElIcon, ElTag } from 'element-plus'
+import { ElButton, ElIcon, ElTag } from 'element-plus'
 import type {
   ModelResponse,
   ModelRouteResponse,
@@ -23,8 +23,6 @@ const props = defineProps<{
   routesLoading?: boolean
   routeExpansion?: { expanded: boolean }
   readonly?: boolean
-  selectable?: boolean
-  selected?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -37,7 +35,6 @@ const emit = defineEmits<{
   disableRoute: [routeId: number, modelId: number]
   recoverRoute: [routeId: number, modelId: number]
   createRoute: []
-  'update:selected': [selected: boolean]
   'update:routesExpanded': [expanded: boolean]
 }>()
 
@@ -216,15 +213,6 @@ async function copyToClipboard(text: string, field: string): Promise<void> {
           :status="model.enabled ? 'enabled' : 'disabled'"
         />
       </div>
-      <ElCheckbox
-        v-if="selectable === true"
-        :model-value="selected === true"
-        :data-test="`compare-model-${String(model.id)}`"
-        :aria-label="`选择对比模型 ${model.display_name}`"
-        @change="emit('update:selected', Boolean($event))"
-      >
-        对比
-      </ElCheckbox>
     </div>
     <div v-if="readonly !== true" class="card-actions">
       <ElButton
@@ -276,6 +264,7 @@ async function copyToClipboard(text: string, field: string): Promise<void> {
         </button>
       </div>
       <div class="info-item model-types">
+        <ElTag size="small" effect="plain" :data-test="`model-category-${String(model.id)}`">{{ model.category ?? 'custom' }}</ElTag>
         <ElTag
           v-for="type in responseModelTypes(model)"
           :key="type"

@@ -2,13 +2,16 @@
 
 Administrators can export and merge the global provider/model catalog from the **Providers** page
 in the administration console. The portable JSON bundle has the fixed identifier
-`ai-gateway.catalog` and `version` `1`.
+`ai-gateway.catalog` and `version` `2`. Version 2 includes provider-owned upstream model
+records and route associations; the importer also accepts version 1 and creates provider model
+records from its legacy route provider/upstream-name pairs.
 
 ## What a bundle contains
 
 The bundle contains provider names and settings, provider protocols, balance-query settings,
-canonical models, aliases, model prices and multipliers, and routes. References use stable names
-and protocol/base-URL pairs, not database IDs.
+provider models and their internal prices/points, canonical public models, aliases, public model
+prices and multipliers, and routes. References use stable names and protocol/base-URL pairs, not
+database IDs.
 
 It deliberately excludes database IDs; users and their passwords or TOTP configuration; API keys
 and their scopes; user account balances and billing ledger entries; the last upstream balance
@@ -20,7 +23,7 @@ emitted in the bundle.
 ## Exporting and importing in the console
 
 Use **Export backup** on the Providers page. The console always asks for confirmation before
-requesting a secret-bearing export, then downloads `ai-gateway-catalog-v1.json`. The API supports
+requesting a secret-bearing export, then downloads `ai-gateway-catalog-v2.json`. The API supports
 redacted exports by default (`GET /admin/configuration/export`); secrets are included only with
 `?include_secrets=true`.
 
@@ -155,3 +158,13 @@ After import:
 The current gateway catalog is global, not user-owned. The legacy `--user` selection only chooses
 source records for the export; after import, providers and models are shared by every gateway user.
 Do not use this migration as a way to isolate one user's catalog in the current gateway.
+
+### 公共模型分类与供应商模型 ID
+
+公共模型支持 `category`（最多 64 字符），例如 `openai`、`ollama`、`claude`、`gemini` 或自定义分类；未指定时为 `custom`。该字段用于分类筛选，与 `model_type` 的文本/图像等能力类型无关。目录 v2 导入导出保留此字段，旧配置省略时使用默认分类。迁移 `0034` 为已有模型填入 `custom`。
+
+`POST /admin/provider-models/{provider_model_id}/public-model` 在同一事务中创建公共模型和权重为 100 的手动路由。请求包含 `canonical_name`、`display_name`、公共输入/输出价格，可选 `model_type` 和 `category`。公共价格只写入 `Model`；创建失败时全部回滚。
+
+价格同步 `ProviderModelPriceSyncResult.rows[*].provider_model_id` 是 `ProviderModel.id`，不是公共 `Model.id`。此前误命名的 `model_id` 字段已删除；客户端需改用新字段。同步内部价格不修改公共模型价格。
+
+独立价格比较页面为 `/console/model-price-comparison`（管理员），也可从模型列表或导航进入。公共售价区间使用 `Model` 基础价、分段、时段规则和对外倍率；内部价格只读取关联 `ProviderModel`，货币与积分分开比较，未配置显示“未配置”。公共模型编辑表单不配置内部成本，供应商模型表格不展示公共售价。

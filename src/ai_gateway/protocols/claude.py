@@ -204,6 +204,7 @@ class ClaudeAdapter(ProtocolAdapter):
                     response.message.content,
                     "message.content",
                     role="assistant",
+                    compact_text=False,
                 ),
                 "stop_reason": _encode_finish_reason(response.finish_reason),
                 "stop_sequence": response.metadata.get("stop_sequence"),
@@ -1044,9 +1045,11 @@ def _encode_content(
     field: str = "content",
     *,
     role: str | None = None,
+    compact_text: bool = True,
 ) -> str | list[dict[str, Any]]:
     if (
-        len(parts) == 1
+        compact_text
+        and len(parts) == 1
         and isinstance(parts[0], TextPart)
         and not native_extensions(Protocol.CLAUDE, parts[0].metadata)
     ):

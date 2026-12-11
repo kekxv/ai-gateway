@@ -677,7 +677,7 @@ describe('供应商与协议管理', () => {
     wrapper.unmount()
   })
 
-  it('显示模型同步响应中的全部计数', async () => {
+  it('模型同步只统计新增供应商模型，不自动生成路由', async () => {
     server.use(
       http.post('/admin/providers/1/sync-models', () =>
         HttpResponse.json({
@@ -687,6 +687,7 @@ describe('供应商与协议管理', () => {
           created_routes: 3,
           updated_routes: 4,
           disabled_routes: 1,
+          created_provider_models: 2,
         }),
       ),
     )
@@ -696,7 +697,7 @@ describe('供应商与协议管理', () => {
     await confirmSelectedModels(wrapper)
 
     expect(wrapper.get('[data-test="provider-notice"]').text()).toContain(
-      '发现 12 个，新增模型 2 个，新增路由 3 条，更新路由 4 条，停用路由 1 条',
+      '发现 12 个，新增供应商模型 2 个',
     )
     wrapper.unmount()
   })
@@ -2053,7 +2054,7 @@ const priceSyncResult: ProviderModelPriceSyncResult = {
   unlisted: 1,
   rows: [
     {
-      model_id: 101,
+      provider_model_id: 101,
       model_name: 'gpt-4o',
       upstream_model: 'gpt-4o',
       status: 'updated',
@@ -2066,7 +2067,7 @@ const priceSyncResult: ProviderModelPriceSyncResult = {
       current_output_price_per_million: '0.00000000',
     },
     {
-      model_id: 102,
+      provider_model_id: 102,
       model_name: 'claude-sonnet',
       upstream_model: 'claude-sonnet-4',
       status: 'priced',
@@ -2079,7 +2080,7 @@ const priceSyncResult: ProviderModelPriceSyncResult = {
       current_output_price_per_million: '45.00000000',
     },
     {
-      model_id: 103,
+      provider_model_id: 103,
       model_name: 'dall-e-3',
       upstream_model: 'dall-e-3',
       status: 'fixed_price',
@@ -2092,7 +2093,7 @@ const priceSyncResult: ProviderModelPriceSyncResult = {
       current_output_price_per_million: '0.00000000',
     },
     {
-      model_id: 104,
+      provider_model_id: 104,
       model_name: 'private-model',
       upstream_model: 'private-model',
       status: 'unlisted',
@@ -2178,6 +2179,7 @@ describe('同步上游模型价格', () => {
     expect(wrapper.get('[data-test="price-sync-multiplier"]').text()).toContain('当前为 0.25')
 
     const table = wrapper.get('[data-test="price-sync-table"]').text()
+    expect(wrapper.get('[data-provider-model-id="101"]').text()).toBe('gpt-4o')
     expect(table).toContain('gpt-4o')
     expect(table).toContain('2.5 / 10')
     expect(table).toContain('未设置')
@@ -2252,7 +2254,7 @@ describe('同步上游模型价格', () => {
     wrapper.unmount()
   })
 
-  it('模型同步完成后在通知中报告补齐的价格数量', async () => {
+  it('模型同步完成后报告新增供应商模型数量', async () => {
     server.use(
       http.get('/admin/providers', () => HttpResponse.json([providerFixture])),
       http.get('/admin/providers/1/discover-models', () =>
@@ -2268,6 +2270,7 @@ describe('同步上游模型价格', () => {
           updated_routes: 0,
           disabled_routes: 0,
           prices_filled: 1,
+          created_provider_models: 1,
         }),
       ),
     )
@@ -2276,7 +2279,7 @@ describe('同步上游模型价格', () => {
     await wrapper.get('[data-test="sync-provider-1"]').trigger('click')
     await confirmSelectedModels(wrapper)
 
-    expect(wrapper.get('[data-test="provider-notice"]').text()).toContain('补齐模型价格 1 个')
+    expect(wrapper.get('[data-test="provider-notice"]').text()).toContain('新增供应商模型 1 个')
     wrapper.unmount()
   })
 })

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Delete, Edit, Link, PriceTag, Refresh, SwitchButton, Wallet } from '@element-plus/icons-vue'
+import { Delete, Edit, Link, PriceTag, Refresh, SwitchButton, Wallet, Connection } from '@element-plus/icons-vue'
 import { ElButton, ElIcon, ElTag } from 'element-plus'
 import type { BalanceQueryType, Protocol, ProviderResponse } from '@/api/types'
 import StatusTag from '@/components/common/StatusTag.vue'
@@ -18,6 +18,7 @@ const emit = defineEmits<{
   sync: [provider: ProviderResponse]
   balance: [provider: ProviderResponse]
   prices: [provider: ProviderResponse]
+  models: [provider: ProviderResponse]
   toggle: [provider: ProviderResponse]
 }>()
 
@@ -106,6 +107,10 @@ function formatMultiplier(value: number | string): string {
       </div>
     </div>
     <div class="card-actions">
+      <ElButton size="small" :data-test="`provider-models-${String(provider.id)}`" @click="emit('models', provider)">
+        <ElIcon><Connection /></ElIcon>
+        模型
+      </ElButton>
       <ElButton
         size="small"
         :type="provider.enabled ? 'warning' : 'success'"

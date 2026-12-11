@@ -35,6 +35,7 @@ from ai_gateway.db.models import (
     ApiKeyProvider,
     ModelRoute,
     Provider,
+    ProviderModel,
     ProviderProtocol,
     RequestLog,
     User,
@@ -245,6 +246,7 @@ async def delete_provider(provider_id: int, session: Session, _: AdminUser) -> R
     await session.execute(
         delete(ProviderProtocol).where(ProviderProtocol.provider_id == provider_id)
     )
+    await session.execute(delete(ProviderModel).where(ProviderModel.provider_id == provider_id))
     await session.execute(delete(Provider).where(Provider.id == provider_id))
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

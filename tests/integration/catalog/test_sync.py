@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from typing import Any
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ import pytest
 from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -27,15 +29,18 @@ from ai_gateway.admin.model_sync import (
     sync_provider_models,
 )
 from ai_gateway.core.config import Settings, get_settings
-from ai_gateway.core.enums import Protocol, RouteSource
+from ai_gateway.core.enums import Protocol, RouteRuntimeState, RouteSource
 from ai_gateway.core.security import encrypt_secret, hash_password, issue_access_token
 from ai_gateway.db.models import (
     Account,
+    ApiKey,
     Model,
     ModelAlias,
     ModelRoute,
     Provider,
+    ProviderModel,
     ProviderProtocol,
+    SessionRouteAffinity,
     User,
 )
 from ai_gateway.db.session import get_session
@@ -56,6 +61,74 @@ class FakeHttpClientFactory:
     ) -> httpx.AsyncClient:
         self.urls.append(str(url))
         return self.client
+
+
+@pytest.mark.parametrize("code", [1205, 1213, 2006])
+async def test_sync_retries_only_transient_database_write_errors(
+    test_engine: AsyncEngine,
+    sync_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    code: int,
+) -> None:
+    from ai_gateway.admin import model_sync
+
+    provider = _provider(sync_settings, name=f"sync-write-retry-{code}")
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    async with sessions() as setup:
+        setup.add(provider)
+        await setup.commit()
+        provider_id = provider.id
+    original = model_sync._apply_discovered_models
+    attempts = 0
+
+    async def apply_with_failure(*args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise OperationalError("write", {}, Exception(code, "injected DB failure"))
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(model_sync, "_apply_discovered_models", apply_with_failure)
+
+    def handler(request):
+        if request.url.path == "/api/pricing":
+            return httpx.Response(404, request=request)
+        return httpx.Response(
+            200, request=request, json={"data": [{"id": "retry-native"}], "has_more": False}
+        )
+
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            async with sessions() as working:
+                if code == 2006:
+                    with pytest.raises(OperationalError):
+                        await sync_provider_models(
+                            provider_id,
+                            session=working,
+                            settings=sync_settings,
+                            http_client_factory=FakeHttpClientFactory(client),
+                        )
+                    assert attempts == 1
+                else:
+                    result = await sync_provider_models(
+                        provider_id,
+                        session=working,
+                        settings=sync_settings,
+                        http_client_factory=FakeHttpClientFactory(client),
+                    )
+                    assert result.created_provider_models == 1
+                    assert attempts == 2
+    finally:
+        async with sessions() as cleanup:
+            await cleanup.execute(delete(ModelRoute).where(ModelRoute.provider_id == provider_id))
+            await cleanup.execute(
+                delete(ProviderModel).where(ProviderModel.provider_id == provider_id)
+            )
+            await cleanup.execute(
+                delete(ProviderProtocol).where(ProviderProtocol.provider_id == provider_id)
+            )
+            await cleanup.execute(delete(Provider).where(Provider.id == provider_id))
+            await cleanup.commit()
 
 
 @pytest.fixture
@@ -300,15 +373,27 @@ async def test_sync_does_not_resolve_discovered_model_ids_through_aliases(
     )
     model_names = [model.canonical_name for model in models]
     routes_by_model = {route.model.canonical_name: route for route in routes}
+    provider_models = list(
+        await session.scalars(
+            select(ProviderModel).where(
+                ProviderModel.provider_id == provider.id,
+            )
+        )
+    )
 
     assert first.discovered_models == 3
     assert second.discovered_models == 3
-    assert model_names.count("alias-native") == 1
-    assert model_names.count("native-new") == 1
+    assert model_names.count("alias-native") == 0
+    assert model_names.count("native-new") == 0
+    assert first.created_provider_models == 3
+    assert second.created_provider_models == 0
+    assert {item.upstream_name for item in provider_models} == {
+        "native-found",
+        "alias-native",
+        "native-new",
+    }
     assert [alias.alias for alias in alias_model.aliases] == ["alias-native"]
-    assert "alias-target" not in routes_by_model
-    assert routes_by_model["alias-native"].upstream_model == "alias-native"
-    assert routes_by_model["alias-native"].source is RouteSource.DISCOVERED
+    assert set(routes_by_model) == {"native-found", "native-missing", "manual-model"}
     assert routes_by_model["native-found"].upstream_model == "native-found"
     assert routes_by_model["native-found"].enabled is True
     assert routes_by_model["native-missing"].enabled is False
@@ -351,6 +436,224 @@ async def test_sync_does_not_reenable_an_administrator_disabled_discovered_route
 
 
 @pytest.mark.asyncio
+async def test_sync_without_enabled_protocol_does_not_treat_routes_as_disappeared(
+    session: AsyncSession,
+    sync_settings: Settings,
+) -> None:
+    provider = _provider(sync_settings, name="sync-disabled-protocol")
+    provider.protocols[0].enabled = False
+    public = Model(canonical_name="offline-protocol-model", display_name="Offline")
+    route = ModelRoute(
+        model=public,
+        provider=provider,
+        upstream_model="offline-native",
+        source=RouteSource.DISCOVERED,
+    )
+    session.add(route)
+    await session.flush()
+    async with httpx.AsyncClient(trust_env=False) as client:
+        result = await sync_provider_models(
+            provider.id,
+            session=session,
+            settings=sync_settings,
+            http_client_factory=FakeHttpClientFactory(client),
+        )
+    await session.refresh(route)
+    assert result.discovered_models == 0
+    assert route.enabled is True
+
+
+@pytest.mark.asyncio
+async def test_sync_updates_discovered_routes_disables_missing_and_restores_without_touching_manual(
+    session: AsyncSession,
+    sync_settings: Settings,
+) -> None:
+    provider = _provider(sync_settings, name="sync-route-lifecycle")
+    public = Model(canonical_name="discovered-name", display_name="Discovered")
+    missing = Model(canonical_name="missing-name", display_name="Missing")
+    manual = Model(canonical_name="manual-name", display_name="Manual")
+    discovered = ModelRoute(
+        model=public,
+        provider=provider,
+        upstream_model="stale-name",
+        weight=321,
+        source=RouteSource.DISCOVERED,
+        enabled=True,
+        consecutive_failures=4,
+    )
+    disappeared = ModelRoute(
+        model=missing,
+        provider=provider,
+        upstream_model="missing-name",
+        weight=222,
+        source=RouteSource.DISCOVERED,
+        enabled=True,
+        consecutive_failures=7,
+    )
+    manual_route = ModelRoute(
+        model=manual,
+        provider=provider,
+        upstream_model="manual-name",
+        weight=111,
+        source=RouteSource.MANUAL,
+        enabled=True,
+    )
+    session.add_all([provider, discovered, disappeared, manual_route])
+    await session.flush()
+    route_ids = {"discovered": discovered.id, "missing": disappeared.id, "manual": manual_route.id}
+
+    await _apply_discovered_models(
+        provider.id,
+        discovered_by_protocol={provider.protocols[0].id: ["discovered-name"]},
+        session=session,
+        clock=lambda: datetime.now(UTC).replace(tzinfo=None),
+    )
+    await session.refresh(discovered)
+    await session.refresh(disappeared)
+    await session.refresh(manual_route)
+    assert discovered.id == route_ids["discovered"]
+    assert discovered.upstream_model == "discovered-name"
+    assert discovered.provider_model_id is not None
+    assert discovered.weight == 321
+    assert discovered.consecutive_failures == 4
+    assert disappeared.enabled is False
+    assert disappeared.weight == 222
+    assert disappeared.consecutive_failures == 7
+    assert manual_route.enabled is True
+    assert manual_route.upstream_model == "manual-name"
+
+    await _apply_discovered_models(
+        provider.id,
+        discovered_by_protocol={provider.protocols[0].id: ["discovered-name", "missing-name"]},
+        session=session,
+        clock=lambda: datetime.now(UTC).replace(tzinfo=None),
+    )
+    await session.refresh(disappeared)
+    assert disappeared.enabled is True
+
+    disappeared.manually_disabled = True
+    disappeared.enabled = False
+    await session.flush()
+    await _apply_discovered_models(
+        provider.id,
+        discovered_by_protocol={provider.protocols[0].id: ["missing-name"]},
+        session=session,
+        clock=lambda: datetime.now(UTC).replace(tzinfo=None),
+    )
+    await session.refresh(disappeared)
+    assert disappeared.enabled is False
+
+
+@pytest.mark.asyncio
+async def test_selective_sync_does_not_disable_unselected_discovered_route(
+    session: AsyncSession,
+    sync_settings: Settings,
+) -> None:
+    provider = _provider(sync_settings, name="sync-selective-route")
+    first = Model(canonical_name="selected-name", display_name="Selected")
+    second = Model(canonical_name="unselected-name", display_name="Unselected")
+    selected_route = ModelRoute(
+        model=first,
+        provider=provider,
+        upstream_model="selected-name",
+        source=RouteSource.DISCOVERED,
+    )
+    unselected_route = ModelRoute(
+        model=second,
+        provider=provider,
+        upstream_model="unselected-name",
+        source=RouteSource.DISCOVERED,
+    )
+    session.add_all([provider, selected_route, unselected_route])
+    await session.flush()
+    await _apply_discovered_models(
+        provider.id,
+        discovered_by_protocol={provider.protocols[0].id: ["selected-name"]},
+        session=session,
+        clock=lambda: datetime.now(UTC).replace(tzinfo=None),
+        selected_models=["selected-name"],
+    )
+    await session.refresh(unselected_route)
+    assert unselected_route.enabled is True
+    assert unselected_route.provider_model_id is None
+
+
+@pytest.mark.asyncio
+async def test_linked_discovered_route_uses_upstream_identity_not_public_name(
+    session: AsyncSession,
+    sync_settings: Settings,
+) -> None:
+    provider = _provider(sync_settings, name="linked-route-sync")
+    internal = ProviderModel(provider=provider, upstream_name="native-live")
+    public = Model(canonical_name="public-selector", display_name="Public")
+    failure_at = datetime(2026, 12, 1)
+    route = ModelRoute(
+        model=public,
+        provider=provider,
+        provider_model=internal,
+        upstream_model="stale-upstream",
+        source=RouteSource.DISCOVERED,
+        weight=321,
+        runtime_state=RouteRuntimeState.OPEN,
+        consecutive_failures=7,
+        disabled_until=failure_at,
+        last_error_code="upstream_timeout",
+        last_error_at=failure_at,
+    )
+    session.add(route)
+    await session.flush()
+    route_id, internal_id = route.id, internal.id
+    user = User(email="sync-affinity@example.test", password_hash="unused")
+    key = ApiKey(user=user, name="sync", key_prefix="sync", key_hash=sha256(b"sync-key").digest())
+    session.add(key)
+    await session.flush()
+    binding = SessionRouteAffinity(
+        api_key_id=key.id,
+        affinity_hash=sha256(b"session").digest(),
+        provider_id=provider.id,
+        expires_at=failure_at + timedelta(days=1),
+        updated_at=failure_at,
+    )
+    session.add(binding)
+    await _apply_discovered_models(
+        provider.id,
+        discovered_by_protocol={provider.protocols[0].id: ["native-live"]},
+        session=session,
+        clock=lambda: failure_at,
+    )
+    await session.refresh(route)
+    assert (route.id, route.weight, route.provider_model_id, route.upstream_model) == (
+        route_id,
+        321,
+        internal_id,
+        "native-live",
+    )
+    assert (
+        route.runtime_state,
+        route.consecutive_failures,
+        route.disabled_until,
+        route.last_error_code,
+        route.last_error_at,
+    ) == (RouteRuntimeState.OPEN, 7, failure_at, "upstream_timeout", failure_at)
+    # The same public selector on a different upstream must not rebind this existing identity.
+    await _apply_discovered_models(
+        provider.id,
+        discovered_by_protocol={provider.protocols[0].id: ["public-selector"]},
+        session=session,
+        clock=lambda: failure_at,
+    )
+    await session.refresh(route)
+    assert route.enabled is False
+    assert (route.provider_model_id, route.upstream_model) == (internal_id, "native-live")
+    await session.refresh(binding)
+    assert (binding.provider_id, binding.expires_at, binding.updated_at) == (
+        provider.id,
+        failure_at + timedelta(days=1),
+        failure_at,
+    )
+
+
+@pytest.mark.asyncio
 async def test_sync_prefers_openai_discovery_when_multiple_protocols_are_enabled(
     session: AsyncSession,
     sync_settings: Settings,
@@ -365,7 +668,6 @@ async def test_sync_prefers_openai_discovery_when_multiple_protocols_are_enabled
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/pricing":
-            # Providers without a new-api style price list simply skip the price fill.
             return httpx.Response(404, json={"success": False}, request=request)
         assert request.url == "https://openai.example/v1/models"
         return _json_response(
@@ -386,10 +688,19 @@ async def test_sync_prefers_openai_discovery_when_multiple_protocols_are_enabled
         await session.scalars(select(ModelRoute).where(ModelRoute.provider_id == provider.id))
     )
     assert result.discovered_models == 1
-    # Discovery first, then the best-effort probe of the upstream price list.
-    assert factory.urls == ["https://openai.example/v1/models", "https://openai.example/v1"]
-    assert len(routes) == 1
-    assert routes[0].upstream_model == "openai-discovered"
+    assert factory.urls == [
+        "https://openai.example/v1/models",
+        "https://openai.example/v1",
+    ]
+    assert routes == []
+    assert result.created_provider_models == 1
+    provider_model = await session.scalar(
+        select(ProviderModel).where(
+            ProviderModel.provider_id == provider.id,
+            ProviderModel.upstream_name == "openai-discovered",
+        )
+    )
+    assert provider_model is not None
 
 
 @pytest.mark.asyncio
@@ -463,13 +774,10 @@ async def test_failed_discovery_does_not_apply_catalog_changes(
 async def test_concurrent_providers_share_one_new_canonical_model(
     test_engine: AsyncEngine,
     sync_settings: Settings,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ai_gateway.admin import model_sync as model_sync_module
-
     session_factory = async_sessionmaker(test_engine, expire_on_commit=False)
     suffix = str(datetime.now(UTC).timestamp()).replace(".", "-")
-    canonical_name = f"shared-concurrent-model-{suffix}"
+    upstream_name = f"shared-upstream-model-{suffix}"
     providers = [
         _provider(sync_settings, name=f"concurrent-provider-a-{suffix}"),
         _provider(sync_settings, name=f"concurrent-provider-b-{suffix}"),
@@ -479,30 +787,10 @@ async def test_concurrent_providers_share_one_new_canonical_model(
         await setup_session.commit()
         provider_ids = [provider.id for provider in providers]
 
-    original_lookup = model_sync_module._models_by_discovered_name
-    lookup_count = 0
-    lookup_lock = asyncio.Lock()
-    both_looked_up = asyncio.Event()
-
-    async def synchronized_lookup(
-        session: AsyncSession,
-        names: set[str],
-    ) -> dict[str, Model]:
-        nonlocal lookup_count
-        result = await original_lookup(session, names)
-        async with lookup_lock:
-            lookup_count += 1
-            if lookup_count == 2:
-                both_looked_up.set()
-        await asyncio.wait_for(both_looked_up.wait(), timeout=2)
-        return result
-
-    monkeypatch.setattr(model_sync_module, "_models_by_discovered_name", synchronized_lookup)
-
     def handler(request: httpx.Request) -> httpx.Response:
         return _json_response(
             request,
-            {"data": [{"id": canonical_name}], "has_more": False},
+            {"data": [{"id": upstream_name}], "has_more": False},
         )
 
     try:
@@ -527,7 +815,10 @@ async def test_concurrent_providers_share_one_new_canonical_model(
         async with session_factory() as verification_session:
             models = list(
                 await verification_session.scalars(
-                    select(Model).where(Model.canonical_name == canonical_name)
+                    select(ProviderModel).where(
+                        ProviderModel.provider_id.in_(provider_ids),
+                        ProviderModel.upstream_name == upstream_name,
+                    )
                 )
             )
             routes = list(
@@ -537,22 +828,21 @@ async def test_concurrent_providers_share_one_new_canonical_model(
             )
 
         assert [result.provider_id for result in results] == provider_ids
-        assert len(models) == 1
-        assert {route.provider_id for route in routes} == set(provider_ids)
-        assert {route.model_id for route in routes} == {models[0].id}
-        assert all(route.source is RouteSource.DISCOVERED for route in routes)
+        assert len(models) == 2
+        assert {model.provider_id for model in models} == set(provider_ids)
+        assert routes == []
     finally:
         async with session_factory() as cleanup_session:
             await cleanup_session.execute(
                 delete(ModelRoute).where(ModelRoute.provider_id.in_(provider_ids))
             )
             await cleanup_session.execute(
+                delete(ProviderModel).where(ProviderModel.provider_id.in_(provider_ids))
+            )
+            await cleanup_session.execute(
                 delete(ProviderProtocol).where(ProviderProtocol.provider_id.in_(provider_ids))
             )
             await cleanup_session.execute(delete(Provider).where(Provider.id.in_(provider_ids)))
-            await cleanup_session.execute(
-                delete(Model).where(Model.canonical_name == canonical_name)
-            )
             await cleanup_session.commit()
 
 
@@ -598,8 +888,11 @@ async def test_sync_endpoint_uses_app_owned_http_factory(
     assert response.status_code == 200, response.text
     assert response.json()["provider_id"] == provider.id
     assert response.json()["discovered_models"] == 1
-    # Discovery first, then the best-effort probe of the upstream price list.
-    assert factory.urls == ["https://openai.example/v1/models", "https://openai.example/v1"]
+    assert factory.urls == [
+        "https://openai.example/v1/models",
+        "https://openai.example/v1",
+    ]
+    assert response.json()["created_provider_models"] == 1
 
 
 @pytest.mark.asyncio

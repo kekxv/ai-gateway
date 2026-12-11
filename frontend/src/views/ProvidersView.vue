@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { useRouter } from 'vue-router'
 import { Coin, Plus, Search } from '@element-plus/icons-vue'
 import {
   ElAlert,
@@ -63,6 +64,7 @@ interface ProviderSyncSession {
 }
 
 const providers = ref<ProviderResponse[]>([])
+const router = useRouter()
 const searchText = ref('')
 const loading = ref(true)
 const loadError = ref('')
@@ -130,11 +132,15 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback
 }
 
+function openProviderModels(provider: ProviderResponse): void {
+  void router.push({ name: 'provider-models', params: { providerId: provider.id } })
+}
+
 function downloadCatalog(blob: Blob): void {
   const objectUrl = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = objectUrl
-  anchor.download = 'ai-gateway-catalog-v1.json'
+  anchor.download = 'ai-gateway-catalog-v2.json'
   anchor.rel = 'noopener'
   document.body.append(anchor)
   try {
@@ -591,7 +597,7 @@ async function confirmSyncModels(models: string[]): Promise<void> {
     replaceProvider(refreshed)
     notice.value = {
       type: 'success',
-      text: `供应商”${provider.name}”同步完成：发现 ${String(result.discovered_models)} 个，新增模型 ${String(result.created_models)} 个，新增路由 ${String(result.created_routes)} 条，更新路由 ${String(result.updated_routes)} 条，停用路由 ${String(result.disabled_routes)} 条${result.prices_filled > 0 ? `，补齐模型价格 ${String(result.prices_filled)} 个` : ''}`,
+      text: `供应商”${provider.name}”同步完成：发现 ${String(result.discovered_models)} 个，新增供应商模型 ${String(result.created_provider_models)} 个${result.prices_filled > 0 ? `，补齐内部价格 ${String(result.prices_filled)} 个` : ''}。`,
     }
   } catch (error: unknown) {
     if (isCurrentSyncSession(session)) {
@@ -806,6 +812,7 @@ onBeforeUnmount(() => {
               @sync="openSyncDialog"
               @balance="syncBalance"
               @prices="openPriceSyncDialog"
+              @models="openProviderModels"
               @toggle="toggleProvider"
             />
           </div>
@@ -830,6 +837,7 @@ onBeforeUnmount(() => {
               @sync="openSyncDialog"
               @balance="syncBalance"
               @prices="openPriceSyncDialog"
+              @models="openProviderModels"
               @toggle="toggleProvider"
             />
           </div>

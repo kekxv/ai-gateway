@@ -35,7 +35,7 @@ import {
   updateModel,
   updateModelRoute,
 } from '@/api/models'
-import { listProviders } from '@/api/providers'
+import { listProviderModels, listProviders } from '@/api/providers'
 import type {
   ModelCreate,
   ModelResponse,
@@ -44,13 +44,13 @@ import type {
   ModelRouteUpdate,
   ModelUpdate,
   ProviderResponse,
+  ProviderModel,
 } from '@/api/types'
 import PageHeader from '@/components/common/PageHeader.vue'
 import ResourceStatusGroup from '@/components/common/ResourceStatusGroup.vue'
 import ModelFormDrawer from '@/components/models/ModelFormDrawer.vue'
 import RouteFormDrawer from '@/components/models/RouteFormDrawer.vue'
 import ModelCard from '@/components/models/ModelCard.vue'
-import ModelPriceComparisonDialog from '@/components/models/ModelPriceComparisonDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 
 type NoticeType = 'success' | 'warning' | 'error'
@@ -80,6 +80,8 @@ const allRoutes = ref<ModelRouteResponse[]>([])
 const searchText = ref('')
 const providerFilter = ref<number | null>(null)
 const modelStatusFilter = ref<ModelStatusFilter>('all')
+const categoryFilter = ref('all')
+const priceComparisonUrl = `${import.meta.env.BASE_URL}model-price-comparison`
 const loading = ref(true)
 const catalogReady = ref(false)
 const loadError = ref('')
@@ -93,8 +95,7 @@ const editingRoute = ref<ModelRouteResponse | null>(null)
 const routeDrawerModelId = ref<number | null>(null)
 const modelSubmitting = ref(false)
 const routeSubmitting = ref(false)
-const priceComparisonOpen = ref(false)
-const selectedModelIds = ref(new Set<number>())
+const providerModels = ref<ProviderModel[]>([])
 const modelOperations = ref(new Map<number, ModelOperation>())
 const routeOperations = ref(new Map<number, RouteOperationState>())
 const expandedRouteModelIds = ref(new Set<number>())
@@ -138,6 +139,7 @@ const filteredModels = computed(() => {
     )
     result = result.filter((model) => modelIdsWithRoutes.has(model.id))
   }
+  if (categoryFilter.value !== 'all') result = result.filter((model) => (model.category ?? 'custom') === categoryFilter.value)
   return [...result].sort(
     (left, right) =>
       left.display_name.localeCompare(right.display_name, 'zh-CN') ||
@@ -163,29 +165,6 @@ const routesByModel = computed(() => {
   return map
 })
 
-const selectedModels = computed(() =>
-  models.value.filter((model) => selectedModelIds.value.has(model.id)),
-)
-
-function setModelSelected(modelId: number, selected: boolean): void {
-  const next = new Set(selectedModelIds.value)
-  if (selected) next.add(modelId)
-  else next.delete(modelId)
-  selectedModelIds.value = next
-}
-
-function addComparisonModel(): void {
-  priceComparisonOpen.value = false
-  modelStatusFilter.value = 'all'
-}
-
-function pruneSelectedModels(): void {
-  const currentIds = new Set(models.value.map((model) => model.id))
-  selectedModelIds.value = new Set(
-    [...selectedModelIds.value].filter((modelId) => currentIds.has(modelId)),
-  )
-  if (selectedModelIds.value.size < 2) priceComparisonOpen.value = false
-}
 
 function routeIsUsable(route: ModelRouteResponse): boolean {
   const provider = providers.value.find((item) => item.id === route.provider_id)
@@ -310,8 +289,7 @@ async function load(): Promise<void> {
       models.value = loadedModels
       providers.value = []
       allRoutes.value = []
-      selectedModelIds.value = new Set()
-      priceComparisonOpen.value = false
+      providerModels.value = []
       catalogReady.value = true
       loadError.value = ''
       return
@@ -323,13 +301,15 @@ async function load(): Promise<void> {
     ])
     if (!mounted || controller.signal.aborted || generation !== loadGeneration) return
     providers.value = loadedProviders
-    catalogReady.value = true
+    providerModels.value = (await Promise.all(loadedProviders.map(provider =>
+      listProviderModels(provider.id, controller.signal),
+    ))).flat()
     if (startingRevision !== stateRevision) return
     models.value = loadedModels.filter((model) => !deletedModelIds.has(model.id))
-    pruneSelectedModels()
     allRoutes.value = loadedRoutes.filter(
       (route) => !deletedRouteIds.has(route.id) && !deletedModelIds.has(route.model_id),
     )
+    catalogReady.value = true
     loadError.value = ''
   } catch (error: unknown) {
     if (
@@ -618,7 +598,6 @@ async function removeModel(model: ModelResponse): Promise<void> {
     stateRevision += 1
     deletedModelIds.add(model.id)
     models.value = models.value.filter((item) => item.id !== model.id)
-    pruneSelectedModels()
     allRoutes.value = allRoutes.value.filter((route) => route.model_id !== model.id)
     modelNotice.value = { type: 'success', text: `模型“${model.display_name}”已删除` }
   } catch (error: unknown) {
@@ -844,16 +823,9 @@ onBeforeUnmount(() => {
   <div class="route-page">
     <PageHeader
       :title="auth.isAdmin ? '模型管理' : '可用模型'"
-      :description="auth.isAdmin ? '管理统一模型、调用别名与加权上游路由。' : '浏览当前可调用的模型、别名与计费价格。'"
+      :description="auth.isAdmin ? '管理对外模型名称、别名、用户价格与供应商路由。' : '浏览当前可调用的模型、别名与计费价格。'"
     >
       <template v-if="auth.isAdmin" #actions>
-        <ElButton
-          data-test="price-comparison-open"
-          :disabled="selectedModels.length < 2 || controlsLocked"
-          @click="priceComparisonOpen = true"
-        >
-          价格比对（{{ selectedModels.length }}）
-        </ElButton>
         <ElButton
           data-test="create-model"
           type="primary"
@@ -863,6 +835,7 @@ onBeforeUnmount(() => {
           <ElIcon><Plus /></ElIcon>
           新建模型
         </ElButton>
+        <a v-if="auth.isAdmin" class="comparison-link" :href="priceComparisonUrl">价格对比</a>
       </template>
     </PageHeader>
 
@@ -904,6 +877,10 @@ onBeforeUnmount(() => {
           <p>共 {{ models.length }} 个模型</p>
         </div>
         <div class="toolbar-filters">
+          <select v-if="auth.isAdmin" v-model="categoryFilter" data-test="model-category-filter" aria-label="按模型分类筛选">
+            <option value="all">全部分类</option>
+            <option v-for="category in [...new Set(models.map(model => model.category ?? 'custom'))].sort()" :key="category" :value="category">{{ category }}</option>
+          </select>
           <select
             v-if="auth.isAdmin"
             v-model="providerFilter"
@@ -997,9 +974,6 @@ onBeforeUnmount(() => {
               :route-expansion="{ expanded: expandedRouteModelIds.has(model.id) }"
               :non-deletable="nonDeletableModelIds.has(model.id)"
               :readonly="!auth.isAdmin"
-              selectable
-              :selected="selectedModelIds.has(model.id)"
-              @update:selected="setModelSelected(model.id, $event)"
               @edit="openEditModel"
               @delete="removeModel"
               @disable="disableModel"
@@ -1033,9 +1007,6 @@ onBeforeUnmount(() => {
               :route-expansion="{ expanded: expandedRouteModelIds.has(model.id) }"
               :non-deletable="nonDeletableModelIds.has(model.id)"
               :readonly="!auth.isAdmin"
-              selectable
-              :selected="selectedModelIds.has(model.id)"
-              @update:selected="setModelSelected(model.id, $event)"
               @edit="openEditModel"
               @delete="removeModel"
               @disable="disableModel"
@@ -1069,9 +1040,6 @@ onBeforeUnmount(() => {
               :route-expansion="{ expanded: expandedRouteModelIds.has(model.id) }"
               :non-deletable="nonDeletableModelIds.has(model.id)"
               :readonly="!auth.isAdmin"
-              selectable
-              :selected="selectedModelIds.has(model.id)"
-              @update:selected="setModelSelected(model.id, $event)"
               @edit="openEditModel"
               @delete="removeModel"
               @disable="disableModel"
@@ -1105,9 +1073,6 @@ onBeforeUnmount(() => {
               :route-expansion="{ expanded: expandedRouteModelIds.has(model.id) }"
               :non-deletable="nonDeletableModelIds.has(model.id)"
               :readonly="!auth.isAdmin"
-              selectable
-              :selected="selectedModelIds.has(model.id)"
-              @update:selected="setModelSelected(model.id, $event)"
               @edit="openEditModel"
               @delete="removeModel"
               @disable="disableModel"
@@ -1140,16 +1105,6 @@ onBeforeUnmount(() => {
       />
     </section>
 
-    <ModelPriceComparisonDialog
-      v-if="auth.isAdmin"
-      v-model="priceComparisonOpen"
-      :models="selectedModels"
-      :routes="allRoutes"
-      :providers="providers"
-      @add-model="addComparisonModel"
-      @remove-model="setModelSelected($event, false)"
-    />
-
     <ModelFormDrawer
       v-if="auth.isAdmin"
       :model-value="modelDrawerOpen"
@@ -1164,6 +1119,7 @@ onBeforeUnmount(() => {
       :model="models.find((m) => m.id === routeDrawerModelId) ?? null"
       :route="editingRoute"
       :providers="providers"
+      :provider-models="providerModels"
       :submitting="routeSubmitting"
       @update:model-value="setRouteDrawerOpen"
       @submit="saveRoute"

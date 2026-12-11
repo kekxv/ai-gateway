@@ -144,6 +144,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   vi.restoreAllMocks()
   server.resetHandlers()
   document.body.innerHTML = ''
@@ -161,6 +162,23 @@ function useCatalog(
   server.use(
     http.get('/admin/models', () => HttpResponse.json(models)),
     http.get('/admin/providers', () => HttpResponse.json(providers)),
+    http.get('/admin/providers/:providerId/models', ({ params }) => HttpResponse.json([{
+      id: 700 + Number(params.providerId),
+      provider_id: Number(params.providerId),
+      upstream_name: 'gpt-4.1-upstream',
+      display_name: '上游 GPT 4.1',
+      pricing_unit: 'money',
+      model_types: ['text'],
+      pi_context_window: null,
+      pi_max_tokens: null,
+      pi_reasoning: null,
+      input_price_per_million: '1.00000000',
+      output_price_per_million: '2.00000000',
+      cache_read_price_per_million: null,
+      cache_write_price_per_million: null,
+      cache_write_30m_price_per_million: null,
+      cache_write_12h_price_per_million: null,
+    }])),
     http.get('/admin/model-routes', ({ request }) => {
       const modelId = new URL(request.url).searchParams.get('model_id')
       return HttpResponse.json(
@@ -173,6 +191,28 @@ function useCatalog(
 }
 
 describe('模型与别名管理', () => {
+  it('按模型分类筛选并显示自定义分类，提供独立价格对比入口', async () => {
+    vi.stubEnv('BASE_URL', '/console/')
+    useCatalog([{ ...modelFixture, category: 'openai' }, { ...modelFixture, id: 2, canonical_name: 'local', display_name: 'Local', category: '本地模型' }])
+    const wrapper = mount(ModelsView, { attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.get('[data-test="model-category-1"]').text()).toBe('openai')
+    expect(wrapper.get('a.comparison-link').attributes('href')).toBe('/console/model-price-comparison')
+    await wrapper.get('[data-test="model-category-filter"]').setValue('本地模型')
+    expect(wrapper.find('[data-test="model-card-1"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="model-card-2"]').text()).toContain('本地模型')
+    wrapper.unmount()
+  })
+
+  it('公共模型表单提交自定义分类且不显示内部价格', async () => {
+    const wrapper = mount(ModelFormDrawer, { props: { modelValue: true, model: { ...modelFixture, category: 'openai' }, submitting: false } })
+    await flushPromises()
+    await wrapper.get('[data-test="model-category"]').setValue('本地分类')
+    await wrapper.get('[data-test="model-submit"]').trigger('click')
+    expect(wrapper.emitted('submit')?.[0]).toEqual([{ category: '本地分类' }])
+    expect(wrapper.text()).not.toContain('内部价格')
+    wrapper.unmount()
+  })
   it('通过独立懒加载路由提供模型页面', async () => {
     const shellRoute = routes.find((route) => route.path === '/')
     const modelRoute = shellRoute?.children?.find((route) => route.name === 'models')
@@ -610,7 +650,7 @@ describe('模型与别名管理', () => {
     tieredCard.unmount()
   })
 
-  it('勾选多个模型后按模型分段对比价格范围，并排除不可用的价格来源', async () => {
+  it('对外模型页面只配置售价，不提供成本比较入口', async () => {
     const firstModel = {
       ...modelFixture,
       price_multiplier: '1.25',
@@ -705,72 +745,10 @@ describe('模型与别名管理', () => {
     const wrapper = mount(ModelsView, { attachTo: document.body })
     await flushPromises()
 
-    const openButton = wrapper.get('[data-test="price-comparison-open"]')
-    expect(openButton.attributes('disabled')).toBeDefined()
-    await wrapper.get('[data-test="compare-model-1"]').trigger('click')
-    expect(openButton.attributes('disabled')).toBeDefined()
-    await wrapper.get('[data-test="compare-model-2"]').trigger('click')
-    expect(openButton.attributes('disabled')).toBeUndefined()
-    await openButton.trigger('click')
-    await flushPromises()
-
-    const comparison = document.querySelector<HTMLElement>(
-      '[data-test="model-price-comparison-dialog"]',
-    )
-    expect(comparison).not.toBeNull()
-    expect(comparison?.textContent).toContain('GPT 4.1')
-    expect(comparison?.textContent).toContain('Claude Sonnet')
-    expect(comparison?.textContent).toContain('Length ≤ 272K')
-    expect(comparison?.textContent).toContain('¥1.25000000 – ¥3.75000000')
-    expect(comparison?.textContent).toContain('¥5.00000000 – ¥7.50000000')
-    expect(comparison?.textContent).toContain('¥6.00000000')
-    expect(comparison?.textContent).toContain('¥12.00000000')
-    expect(comparison?.textContent).not.toContain('OpenAI 主线路')
-    expect(comparison?.textContent).not.toContain('第二供应商不应展示')
-    expect(comparison?.textContent).not.toContain('停用供应商不应计价')
-    expect(comparison?.textContent).not.toContain('无协议供应商不应计价')
-    expect(comparison?.textContent).not.toContain('停用路由供应商不应计价')
-    expect(comparison?.querySelector('[data-test="model-comparison-summary"]')).not.toBeNull()
-    expect(comparison?.querySelector('[data-test="model-comparison-chart"]')).not.toBeNull()
-    expect(comparison?.textContent).toContain('已选模型')
-    expect(comparison?.textContent).toContain('最低输入用户价')
-    expect(comparison?.textContent).toContain('分段价格与费率明细表')
-    expect(comparison?.querySelector('[data-test="comparison-add-model"]')).not.toBeNull()
-    const firstModelRemove = comparison?.querySelector('[data-test="comparison-remove-model-1"]')
-    expect(firstModelRemove?.getAttribute('aria-label')).toBe('移除模型 GPT 4.1')
-    const chartControls = comparison?.querySelector('[data-test="comparison-chart-controls"]')
-    expect(chartControls?.textContent).toContain('输入价格')
-    expect(chartControls?.textContent).toContain('输出价格')
-    const chartMetricButtons = Array.from(chartControls?.querySelectorAll('button') ?? [])
-    expect(chartMetricButtons.map((button) => button.getAttribute('aria-pressed'))).toEqual([
-      'true',
-      'false',
-      'false',
-    ])
-    const chart = wrapper.getComponent({ name: 'VChartStub' })
-    const option = chart.props('option') as {
-      series: Array<{ name: string; type: string; data: Array<number | null> }>
-    }
-    expect(option.series).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: '输入成本', type: 'line', data: [1.25, 6, 7.5] }),
-      expect.objectContaining({ name: '输入用户价格', type: 'line', data: [5, 12, 15] }),
-      expect.objectContaining({ name: '输出成本', type: 'line', data: [5, 18, 22.5] }),
-      expect.objectContaining({ name: '输出用户价格', type: 'line', data: [20, 36, 45] }),
-    ]))
-
-    chartMetricButtons[2]?.click()
-    await flushPromises()
-    expect(chartMetricButtons.map((button) => button.getAttribute('aria-pressed'))).toEqual([
-      'false',
-      'false',
-      'true',
-    ])
-    expect(comparison?.querySelector('.chart-legend')?.textContent).not.toContain('输入成本')
-    expect(comparison?.querySelector('.chart-legend')?.textContent).toContain('输出成本')
-    expect((chart.props('option') as { series: Array<{ name: string }> }).series.map((series) => series.name)).toEqual([
-      '输出成本',
-      '输出用户价格',
-    ])
+    expect(wrapper.find('[data-test="price-comparison-open"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test^="compare-model-"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('基础费率')
+    expect(wrapper.text()).not.toContain('成本比对')
     wrapper.unmount()
   })
 
@@ -1217,6 +1195,7 @@ describe('模型与别名管理', () => {
     server.use(
       http.get('/admin/models', async () => HttpResponse.json(await response.promise)),
       http.get('/admin/providers', () => HttpResponse.json([providerFixture])),
+      http.get('/admin/providers/:providerId/models', () => HttpResponse.json([])),
       http.get('/admin/model-routes', () => HttpResponse.json([routeFixture])),
     )
     const wrapper = mount(ModelsView, { attachTo: document.body })
@@ -1243,7 +1222,7 @@ describe('模型与别名管理', () => {
     wrapper.unmount()
   })
 
-  it('成功删除模型后清理价格比对选择并保留其他独立模型卡片', async () => {
+  it('成功删除模型后保留其他独立模型卡片', async () => {
     useCatalog([modelFixture, scientificZeroFixture])
     vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue({
       value: '',
@@ -1253,16 +1232,12 @@ describe('模型与别名管理', () => {
     const wrapper = mount(ModelsView, { attachTo: document.body })
     await flushPromises()
 
-    await wrapper.get('[data-test="compare-model-1"]').trigger('click')
-    await wrapper.get('[data-test="compare-model-2"]').trigger('click')
-    expect(wrapper.get('[data-test="price-comparison-open"]').attributes('disabled')).toBeUndefined()
     await wrapper.get('[data-test="delete-model-1"]').trigger('click')
     await flushPromises()
 
     expect(wrapper.find('[data-test="model-card-1"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="model-card-2"]').text()).toContain('零价格模型')
-    expect(wrapper.get('[data-test="price-comparison-open"]').text()).toContain('（1）')
-    expect(wrapper.get('[data-test="price-comparison-open"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-test="price-comparison-open"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="model-notice"]').text()).toContain('已删除')
     wrapper.unmount()
   })
@@ -1355,7 +1330,9 @@ describe('模型与别名管理', () => {
     expect(wrapper.text()).toContain('保留的本地模型')
     expect(wrapper.get('[data-test="route-count-1"]').text()).toBe('1')
     await wrapper.get('[data-test="create-route-1"]').trigger('click')
+    await flushPromises()
     expect(wrapper.getComponent(RouteFormDrawer).text()).toContain('刷新后的提供商')
+    expect(wrapper.getComponent(RouteFormDrawer).get('[data-test="route-provider-model"]').text()).toContain('上游 GPT 4.1')
     wrapper.unmount()
   })
 })

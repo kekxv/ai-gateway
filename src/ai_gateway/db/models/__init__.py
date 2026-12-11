@@ -7,6 +7,7 @@ from ai_gateway.db.models.catalog import (
     ModelRoute,
     ModelTimePriceRule,
     Provider,
+    ProviderModel,
     ProviderProtocol,
 )
 from ai_gateway.db.models.identity import (
@@ -35,6 +36,7 @@ __all__ = [
     "ModelRoute",
     "Provider",
     "ProviderProtocol",
+    "ProviderModel",
     "RegistrationLock",
     "RefreshTokenUse",
     "RequestLog",

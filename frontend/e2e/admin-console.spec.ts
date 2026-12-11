@@ -607,6 +607,16 @@ test('creates, verifies, and safely cleans up console records', async ({ page })
       await balanceDialog.getByTestId('balance-batch-close').click()
       await expect(balanceDialog).toBeHidden()
 
+      await providerCard.locator('[data-test^="provider-models-"]').click()
+      await expect(page.getByRole('heading', { name: /供应商模型/ })).toBeVisible()
+      await page.getByTestId('create-provider-model').click()
+      await page.getByTestId('internal-upstream-name').fill('e2e-original-model')
+      await page.getByTestId('internal-pricing-unit').selectOption('points')
+      await page.getByTestId('internal-input_price_per_million').fill('12')
+      await page.getByTestId('internal-output_price_per_million').fill('24')
+      await page.getByTestId('save-internal-model').click()
+      await expect(page.getByText('e2e-original-model')).toBeVisible()
+
       await page.goto('models')
       await page.getByTestId('create-model').click()
       await page.getByTestId('model-canonical-name').fill(modelCanonicalName)
@@ -628,7 +638,7 @@ test('creates, verifies, and safely cleans up console records', async ({ page })
       )
       await modelCard.locator('[data-test^="create-route-"]').click()
       await page.getByTestId('route-provider').selectOption({ label: providerName })
-      await page.getByTestId('route-upstream-model').fill('e2e-original-model')
+      await page.getByTestId('route-provider-model').selectOption({ label: 'e2e-original-model (e2e-original-model)' })
       await page.getByTestId('route-weight').locator('input').fill('75')
       await page.getByTestId('route-submit').click()
       await expect(page.getByTestId('route-notice')).toContainText('模型路由已创建')
@@ -772,12 +782,16 @@ test('administrator syncs new-api model ratios without overwriting manual prices
       .filter({ hasText: providerName })
     providerId = await numericId(providerCard.locator('[data-test^="edit-provider-"]'), 'edit-provider-')
 
-    // Discovery creates the model, and the same sync fills the price the upstream publishes.
+    // Discovery creates a provider model and fills its internal price without creating a public model.
     await providerCard.locator('[data-test^="sync-provider-"]').click()
     await page.getByRole('button', { name: /同步选中的模型/ }).click()
-    await expect(page.getByTestId('provider-notice')).toContainText('补齐模型价格 1 个')
-
-    modelId = await lookupEntityId(page, '/admin/models', 'canonical_name', modelName)
+    await expect(page.getByTestId('provider-notice')).toContainText('补齐内部价格 1 个')
+    await expect(page.getByTestId('provider-notice')).toContainText('新增供应商模型 1 个')
+    await page.goto('models')
+    await page.getByTestId('model-search').fill(modelName)
+    await expect(page.locator('[data-test^="model-card-"]')).toHaveCount(0)
+    await page.goto('providers')
+    await page.getByTestId('provider-search').fill(providerName)
 
     // The price is now set, so the manual sync must report it as skipped instead of overwriting it.
     // Cost multipliers only move when a group is selected explicitly: the account group is a hint.

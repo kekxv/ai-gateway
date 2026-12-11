@@ -1,0 +1,174 @@
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { http, HttpResponse } from 'msw'
+import { setupServer } from 'msw/node'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import type { ProviderModel } from '@/api/types'
+import ProviderModelsView from '@/views/ProviderModelsView.vue'
+
+const internalModel: ProviderModel = {
+  id: 71, provider_id: 11, upstream_name: 'native-chat', display_name: '内部聊天模型',
+  pricing_unit: 'points', model_types: ['text'], pi_context_window: 128000,
+  pi_max_tokens: 16000, pi_reasoning: true,
+  input_price_per_million: '1.12345678', output_price_per_million: '2',
+  cache_read_price_per_million: null, cache_write_price_per_million: null,
+  cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null,
+}
+const server = setupServer()
+beforeAll(() => { server.listen({ onUnhandledRequest: 'error' }) })
+beforeEach(() => {
+  server.use(
+    http.get('/admin/providers/:id', ({ params }) => HttpResponse.json({ id: Number(params.id), name: `供应商 ${String(params.id)}` })),
+    http.get('/admin/providers/11/models', () => HttpResponse.json([internalModel])),
+    http.get('/admin/models', () => HttpResponse.json([{ id: 4, display_name: '对外聊天', canonical_name: 'public-chat', input_price_per_million: '20' }])),
+    http.get('/admin/model-routes', () => HttpResponse.json([])),
+  )
+})
+afterEach(() => { server.resetHandlers(); document.body.innerHTML = '' })
+afterAll(() => { server.close() })
+
+async function open(): Promise<VueWrapper> {
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/providers/:providerId/models', component: ProviderModelsView },
+    { path: '/providers', component: { template: '<div>供应商管理</div>' } },
+  ] })
+  await router.push('/providers/11/models')
+  await router.isReady()
+  const wrapper = mount(ProviderModelsView, { global: { plugins: [router] }, attachTo: document.body })
+  await flushPromises()
+  return wrapper
+}
+
+describe('供应商模型内部配置', () => {
+  it('在供应商内页显示内部积分和模型，不混合对外售价', async () => {
+    const wrapper = await open()
+    expect(wrapper.text()).toContain('native-chat')
+    expect(wrapper.text()).toContain('积分')
+    expect(wrapper.text()).not.toContain('20')
+    expect(wrapper.text()).not.toContain('售价')
+    wrapper.unmount()
+  })
+
+  it('快速编辑只向内部模型接口提交内部价格与基础信息', async () => {
+    let body: Record<string, unknown> | undefined
+    server.use(http.patch('/admin/provider-models/71', async ({ request }) => {
+      body = await request.json() as Record<string, unknown>
+      return HttpResponse.json({ ...internalModel, ...body })
+    }))
+    const wrapper = await open()
+    await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
+    await wrapper.get('[data-test="internal-input_price_per_million"]').setValue('3.00000001')
+    await wrapper.get('[data-test="internal-pricing-unit"]').setValue('money')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(body).toMatchObject({ input_price_per_million: '3.00000001', pricing_unit: 'money', pi_context_window: 128000 })
+    expect(body).not.toHaveProperty('upstream_name')
+    expect(body).not.toHaveProperty('provider_id')
+    expect(body).not.toHaveProperty('id')
+    expect(wrapper.find('form').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each(['-1', 'NaN', '1.123456789', '1000000000000'])('拒绝非法内部价格 %s', async (value) => {
+    let saves = 0
+    server.use(http.patch('/admin/provider-models/71', () => { saves++; return HttpResponse.json(internalModel) }))
+    const wrapper = await open()
+    await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
+    await wrapper.get('[data-test="internal-input_price_per_million"]').setValue(value)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(saves).toBe(0)
+    expect(wrapper.get('[role="alert"]').text()).toContain('非负价格或积分')
+    wrapper.unmount()
+  })
+
+  it('手动添加支持积分及明确的零价格和未配置价格', async () => {
+    let body: Record<string, unknown> | undefined
+    server.use(http.post('/admin/providers/11/models', async ({ request }) => {
+      body = await request.json() as Record<string, unknown>
+      return HttpResponse.json({ ...internalModel, ...body }, { status: 201 })
+    }))
+    const wrapper = await open()
+    await wrapper.get('[data-test="create-provider-model"]').trigger('click')
+    await wrapper.get('[data-test="internal-upstream-name"]').setValue('new-native')
+    await wrapper.get('[data-test="internal-pricing-unit"]').setValue('points')
+    await wrapper.get('[data-test="internal-input_price_per_million"]').setValue('0')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(body).toMatchObject({ upstream_name: 'new-native', pricing_unit: 'points', input_price_per_million: '0', output_price_per_million: null })
+    wrapper.unmount()
+  })
+
+  it('关联已存在对外模型时只创建关联和默认权重', async () => {
+    let body: Record<string, unknown> | undefined
+    server.use(http.post('/admin/model-routes', async ({ request }) => {
+      body = await request.json() as Record<string, unknown>
+      return HttpResponse.json({ id: 101, ...body, provider_id: 11, upstream_model: 'native-chat' })
+    }))
+    const wrapper = await open()
+    await wrapper.get('select[aria-label="选择对外模型"]').setValue('4')
+    const associate = wrapper.findAll('button').find(button => button.text() === '关联')
+    if (associate === undefined) throw new Error('未找到关联按钮')
+    await associate.trigger('click')
+    await flushPromises()
+    expect(body).toEqual({ model_id: 4, provider_model_id: 71, weight: 100 })
+    wrapper.unmount()
+  })
+
+  it('从供应商模型创建公共模型并自动关联', async () => {
+    let body: Record<string, unknown> | undefined
+    server.use(http.post('/admin/provider-models/71/public-model', async ({ request }) => {
+      body = await request.json() as Record<string, unknown>
+      return HttpResponse.json({ id: 9, canonical_name: 'public-native', display_name: 'Public Native', category: 'openai', input_price_per_million: '3', output_price_per_million: '4' }, { status: 201 })
+    }))
+    const wrapper = await open()
+    await wrapper.get('[data-test="create-public-model-71"]').trigger('click')
+    await wrapper.get('[data-test="public-canonical-name"]').setValue('public-native')
+    await wrapper.get('[data-test="public-input-price"]').setValue('3')
+    await wrapper.get('[data-test="public-output-price"]').setValue('4')
+    await wrapper.get('[data-test="save-public-model"]').trigger('click')
+    await flushPromises()
+    expect(body).toMatchObject({ canonical_name: 'public-native', input_price_per_million: '3', output_price_per_million: '4', category: 'custom' })
+    expect(wrapper.find('[data-test="public-canonical-name"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([['public-canonical-name', ' ', '公共模型名称'], ['public-display-name', '', '公共模型名称'], ['public-input-price', '-1', '非负价格'], ['public-output-price', '1.123456789', '非负价格']])('创建公共模型拒绝非法字段 %s', async (field, value, message) => {
+    let calls = 0
+    server.use(http.post('/admin/provider-models/71/public-model', () => { calls++; return HttpResponse.json({}) }))
+    const wrapper = await open()
+    await wrapper.get('[data-test="create-public-model-71"]').trigger('click')
+    await wrapper.get(`[data-test="${field}"]`).setValue(value)
+    await wrapper.get('[data-test="save-public-model"]').trigger('click')
+    expect(calls).toBe(0)
+    expect(wrapper.get('[role="alert"]').text()).toContain(message)
+    wrapper.unmount()
+  })
+
+  it.each([409, 503])('创建接口失败 %s 时保留草稿并提示错误', async (status) => {
+    server.use(http.post('/admin/provider-models/71/public-model', () => HttpResponse.json({ detail: { code: status === 409 ? 'model_conflict' : 'database_unavailable', message: 'failed' } }, { status })))
+    const wrapper = await open()
+    await wrapper.get('[data-test="create-public-model-71"]').trigger('click')
+    await wrapper.get('[data-test="public-canonical-name"]').setValue('new-public')
+    await wrapper.get('[data-test="save-public-model"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain(status === 409 ? '名称已存在' : '暂时不可用')
+    expect((wrapper.get('[data-test="public-canonical-name"]').element as HTMLInputElement).value).toBe('new-public')
+    wrapper.unmount()
+  })
+
+  it('创建成功后重新加载关联公共模型名称', async () => {
+    let created = false
+    server.use(
+      http.post('/admin/provider-models/71/public-model', () => { created = true; return HttpResponse.json({ id: 99, display_name: '新公共模型' }, { status: 201 }) }),
+      http.get('/admin/models', () => HttpResponse.json(created ? [{ id: 99, display_name: '新公共模型' }] : [])),
+      http.get('/admin/model-routes', () => HttpResponse.json(created ? [{ id: 111, model_id: 99, provider_model_id: 71, provider_id: 11 }] : [])),
+    )
+    const wrapper = await open()
+    await wrapper.get('[data-test="create-public-model-71"]').trigger('click')
+    await wrapper.get('[data-test="save-public-model"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="linked-public-models-71"]').text()).toContain('新公共模型')
+    wrapper.unmount()
+  })
+})

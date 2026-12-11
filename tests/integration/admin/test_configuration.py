@@ -17,7 +17,14 @@ from ai_gateway.core.enums import (
     RouteSource,
 )
 from ai_gateway.core.security import decrypt_secret, encrypt_secret
-from ai_gateway.db.models import Model, ModelAlias, ModelRoute, Provider, ProviderProtocol
+from ai_gateway.db.models import (
+    Model,
+    ModelAlias,
+    ModelRoute,
+    Provider,
+    ProviderModel,
+    ProviderProtocol,
+)
 from ai_gateway.transport.provider_proxy import (
     ProviderProxyBasicAuth,
     ProviderProxyCustom,
@@ -80,7 +87,13 @@ async def test_admin_exports_deterministic_redacted_catalog_bundle(
         ],
     )
     model_z = Model(canonical_name="model-z", display_name="Model Z")
-    session.add_all([provider_z, provider_a, model_z, model_a])
+    internal_model = ProviderModel(
+        provider=provider_a,
+        upstream_name="internal-native",
+        pricing_unit="points",
+        input_price_per_million=Decimal("0.12500000"),
+    )
+    session.add_all([provider_z, provider_a, model_z, model_a, internal_model])
     await session.flush()
     session.add(
         ModelRoute(
@@ -97,11 +110,11 @@ async def test_admin_exports_deterministic_redacted_catalog_bundle(
 
     assert response.status_code == 200, response.text
     assert response.headers["content-disposition"] == (
-        'attachment; filename="ai-gateway-catalog-v1.json"'
+        'attachment; filename="ai-gateway-catalog-v2.json"'
     )
     assert response.json() == {
         "format": "ai-gateway.catalog",
-        "version": 1,
+        "version": 2,
         "providers": [
             {
                 "name": "provider-a",
@@ -122,6 +135,23 @@ async def test_admin_exports_deterministic_redacted_catalog_bundle(
                         "extra_headers": None,
                         "supports_responses": False,
                         "enabled": False,
+                    }
+                ],
+                "provider_models": [
+                    {
+                        "upstream_name": "internal-native",
+                        "display_name": None,
+                        "pricing_unit": "points",
+                        "model_types": None,
+                        "pi_context_window": None,
+                        "pi_max_tokens": None,
+                        "pi_reasoning": None,
+                        "input_price_per_million": 0.125,
+                        "output_price_per_million": None,
+                        "cache_read_price_per_million": None,
+                        "cache_write_price_per_million": None,
+                        "cache_write_30m_price_per_million": None,
+                        "cache_write_12h_price_per_million": None,
                     }
                 ],
             },
@@ -146,12 +176,14 @@ async def test_admin_exports_deterministic_redacted_catalog_bundle(
                         "enabled": True,
                     }
                 ],
+                "provider_models": [],
             },
         ],
         "models": [
             {
                 "canonical_name": "model-a",
                 "display_name": "Model A",
+                "category": "custom",
                 "model_type": "text",
                 "model_types": ["text", "image"],
                 "input_price_per_million": 0.12345678,
@@ -180,6 +212,7 @@ async def test_admin_exports_deterministic_redacted_catalog_bundle(
             {
                 "canonical_name": "model-z",
                 "display_name": "Model Z",
+                "category": "custom",
                 "model_type": "text",
                 "model_types": ["text"],
                 "input_price_per_million": 0.0,
@@ -269,6 +302,7 @@ async def test_admin_exports_catalog_secrets_only_when_explicitly_requested(
                     "enabled": True,
                 }
             ],
+            "provider_models": [],
         }
     ]
 
@@ -403,7 +437,21 @@ async def test_admin_import_creates_catalog_resources_and_redacted_secrets_use_e
     }
     assert len(model.routes) == 1
     route = model.routes[0]
+    assert route.provider_model_id is not None
+    provider_model = await session.get(ProviderModel, route.provider_model_id)
+    assert provider_model is not None
+    assert provider_model.provider_id == provider.id
+    assert provider_model.upstream_name == "imported-upstream-model"
     assert route.source is RouteSource.MANUAL
+    imported_provider_model = await session.scalar(
+        select(ProviderModel).where(
+            ProviderModel.provider_id == provider.id,
+            ProviderModel.upstream_name == "imported-upstream-model",
+        )
+    )
+    assert imported_provider_model is not None
+    assert imported_provider_model.pricing_unit == "money"
+    assert imported_provider_model.input_price_per_million is None
     assert route.runtime_state is RouteRuntimeState.CLOSED
     assert route.consecutive_failures == 0
     assert route.disabled_until is None
@@ -660,7 +708,7 @@ async def test_admin_import_rejects_invalid_bundle_and_dangling_route_references
     )
     invalid_version = await admin_client.post(
         "/admin/configuration/import",
-        json={"format": "ai-gateway.catalog", "version": 2, "providers": [], "models": []},
+        json={"format": "ai-gateway.catalog", "version": 3, "providers": [], "models": []},
     )
     dangling_route = await admin_client.post(
         "/admin/configuration/import",
@@ -943,6 +991,7 @@ async def test_responses_url_and_lifetime_prices_survive_catalog_import_export(
     protocol["supports_responses"] = True
     model = bundle["models"][0]
     model["routes"][0]["enabled"] = False
+    model["category"] = "自定义分类"
     model["routes"][0]["manually_disabled"] = True
     model["cache_write_30m_price_per_million"] = 0
     model["cache_write_12h_price_per_million"] = 5
@@ -962,6 +1011,7 @@ async def test_responses_url_and_lifetime_prices_survive_catalog_import_export(
         item for item in exported["models"] if item["canonical_name"] == model["canonical_name"]
     )
     assert actual_model["cache_write_30m_price_per_million"] == 0
+    assert actual_model["category"] == "自定义分类"
     assert actual_model["cache_write_12h_price_per_million"] == 5
     assert actual_model["routes"][0]["enabled"] is False
     assert actual_model["routes"][0]["manually_disabled"] is True

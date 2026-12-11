@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ai_gateway.admin.audit import log_multiplier_change
+from ai_gateway.admin.provider_models import ensure_provider_model, get_provider_model
 from ai_gateway.auth.dependencies import admin_user, current_user
 from ai_gateway.auth.service import raise_auth_error
 from ai_gateway.billing.pricing import (
@@ -69,6 +70,7 @@ async def create_model(payload: ModelCreate, session: Session, _: AdminUser) -> 
     model = Model(
         canonical_name=payload.canonical_name,
         display_name=payload.display_name,
+        category=payload.category,
         model_type=payload.model_type,
         model_types=payload.model_types,
         pi_context_window=payload.pi_context_window,
@@ -182,6 +184,8 @@ async def update_model(
         model.canonical_name = payload.canonical_name
     if payload.display_name is not None:
         model.display_name = payload.display_name
+    if payload.category is not None:
+        model.category = payload.category
     if payload.model_types is not None:
         model.model_types = payload.model_types
         model.model_type = payload.model_types[0]
@@ -266,15 +270,22 @@ async def create_model_route(
     session: Session,
     _: AdminUser,
 ) -> ModelRouteResponse:
+    provider_id, upstream_model, provider_model_id = await _route_target(
+        session,
+        payload.provider_model_id,
+        payload.provider_id,
+        payload.upstream_model,
+    )
     await _validate_route_relations(
         session,
         model_id=payload.model_id,
-        provider_id=payload.provider_id,
+        provider_id=provider_id,
     )
     route = ModelRoute(
         model_id=payload.model_id,
-        provider_id=payload.provider_id,
-        upstream_model=payload.upstream_model,
+        provider_id=provider_id,
+        upstream_model=upstream_model,
+        provider_model_id=provider_model_id,
         weight=payload.weight,
         enabled=payload.enabled,
         manually_disabled=not payload.enabled,
@@ -342,6 +353,21 @@ async def update_model_route(
     model_id = payload.model_id if payload.model_id is not None else route.model_id
     provider_id = payload.provider_id if payload.provider_id is not None else route.provider_id
     upstream_model = payload.upstream_model or route.upstream_model
+    if payload.provider_model_id is not None:
+        provider_id, upstream_model, provider_model_id = await _route_target(
+            session,
+            payload.provider_model_id,
+            payload.provider_id,
+            payload.upstream_model,
+        )
+    else:
+        provider_id, upstream_model, provider_model_id = await _route_target(
+            session,
+            None,
+            provider_id,
+            upstream_model,
+        )
+    route.provider_model_id = provider_model_id
     await _validate_route_relations(
         session,
         model_id=model_id,
@@ -459,6 +485,7 @@ def _model_response(model: Model, *, enabled_aliases_only: bool = False) -> Mode
         id=model.id,
         canonical_name=model.canonical_name,
         display_name=model.display_name,
+        category=model.category,
         model_type=model.model_type,
         model_types=model.model_types,
         pi_context_window=model.pi_context_window,
@@ -566,6 +593,7 @@ def _user_model_response(
         id=model.id,
         canonical_name=model.canonical_name,
         display_name=model.display_name,
+        category=model.category,
         model_type=model.model_type,
         model_types=model.model_types,
         pi_context_window=model.pi_context_window,
@@ -651,6 +679,7 @@ def _ordered_price_tiers(tiers: list[ModelPriceTier]) -> list[ModelPriceTier]:
 def _route_response(route: ModelRoute) -> ModelRouteResponse:
     return ModelRouteResponse(
         id=route.id,
+        provider_model_id=route.provider_model_id,
         model_id=route.model_id,
         provider_id=route.provider_id,
         upstream_model=route.upstream_model,
@@ -679,3 +708,24 @@ def _raise_route_conflict() -> NoReturn:
         "model_route_conflict",
         "A route already exists for this model and provider",
     )
+
+
+async def _route_target(
+    session: AsyncSession,
+    provider_model_id: int | None,
+    provider_id: int | None,
+    upstream_model: str | None,
+) -> tuple[int, str, int]:
+    if provider_model_id is not None:
+        target = await get_provider_model(session, provider_model_id)
+        if (provider_id is not None and provider_id != target.provider_id) or (
+            upstream_model is not None and upstream_model != target.upstream_name
+        ):
+            raise_auth_error(422, "provider_model_mismatch", "Provider model does not match route")
+        return target.provider_id, target.upstream_name, target.id
+    if provider_id is None or upstream_model is None:
+        raise_auth_error(422, "provider_model_required", "Choose a provider model")
+    if await session.get(Provider, provider_id) is None:
+        raise_auth_error(404, "provider_not_found", "Provider not found")
+    target = await ensure_provider_model(session, provider_id, upstream_model)
+    return provider_id, upstream_model, target.id

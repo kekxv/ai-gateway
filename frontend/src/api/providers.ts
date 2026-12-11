@@ -6,10 +6,58 @@ import type {
   ProviderBalanceSyncResult,
   ProviderCreate,
   ProviderModelPriceSyncResult,
+  ProviderModel,
+  ProviderModelCreate,
+  ProviderModelUpdate,
+  ProviderModelPublicCreate,
+  ModelResponse,
   ProviderResponse,
   ProviderUpdate,
   ProviderUpstreamPricingPreview,
 } from './types'
+
+export async function listProviderModels(
+  providerId: number,
+  signal?: AbortSignal,
+): Promise<ProviderModel[]> {
+  const { data } = await apiClient.get<ProviderModel[]>(
+    `/admin/providers/${String(providerId)}/models`,
+    signal === undefined ? undefined : { signal },
+  )
+  return data
+}
+
+export async function createProviderModel(
+  providerId: number,
+  payload: ProviderModelCreate,
+): Promise<ProviderModel> {
+  const { data } = await apiClient.post<ProviderModel>(
+    `/admin/providers/${String(providerId)}/models`, payload,
+  )
+  return data
+}
+
+export async function updateProviderModel(
+  modelId: number,
+  payload: ProviderModelUpdate,
+): Promise<ProviderModel> {
+  const { data } = await apiClient.patch<ProviderModel>(
+    `/admin/provider-models/${String(modelId)}`, payload,
+  )
+  return data
+}
+
+export async function createPublicModelForProviderModel(
+  providerModelId: number,
+  payload: ProviderModelPublicCreate,
+  signal?: AbortSignal,
+): Promise<ModelResponse> {
+  const { data } = await apiClient.post<ModelResponse>(
+    `/admin/provider-models/${String(providerModelId)}/public-model`, payload,
+    signal === undefined ? undefined : { signal },
+  )
+  return data
+}
 
 export async function listProviders(signal?: AbortSignal): Promise<ProviderResponse[]> {
   const config = signal === undefined ? undefined : { signal }
