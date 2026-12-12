@@ -45,7 +45,7 @@ button {
   justify-content: center;
   min-height: 2rem;
   padding: 0.35rem 0.7rem;
-  color: #64748b;
+  color: #475569;
   font: inherit;
   font-size: 0.82rem;
   font-weight: 600;

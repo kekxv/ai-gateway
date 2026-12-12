@@ -92,7 +92,7 @@ function formatMultiplier(value: number | string): string {
     <div class="card-header">
       <div class="provider-info">
         <h3 class="provider-name">{{ provider.name }}</h3>
-        <StatusTag :status="provider.enabled ? 'enabled' : 'disabled'" />
+        <StatusTag class="provider-status-tag" :status="provider.enabled ? 'enabled' : 'disabled'" />
         <a
           v-if="providerHomeUrl !== null"
           class="provider-home-link"
@@ -259,6 +259,7 @@ function formatMultiplier(value: number | string): string {
             :class="{ 'is-disabled': !protocol.enabled }"
           >
             <ElTag
+              class="provider-protocol-tag"
               :type="protocol.enabled ? 'primary' : 'info'"
               effect="plain"
               size="small"
@@ -313,6 +314,10 @@ function formatMultiplier(value: number | string): string {
   gap: 0.5rem;
   flex: 1;
   min-width: 0;
+}
+
+.provider-card :deep(.el-tag--success) {
+  --el-tag-text-color: #166534;
 }
 
 .provider-home-link {
@@ -428,6 +433,10 @@ function formatMultiplier(value: number | string): string {
   border-radius: 8px;
   border: 1px solid #e2e8f0;
   transition: all 0.2s;
+}
+
+.protocol-item :deep(.provider-protocol-tag.el-tag--primary) {
+  --el-tag-text-color: #1d4ed8;
 }
 
 .protocol-item:hover {

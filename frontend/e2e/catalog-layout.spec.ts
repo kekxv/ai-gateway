@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ModelResponse, ModelRouteResponse, ProviderModel, ProviderResponse } from '../src/api/types'
@@ -95,6 +96,19 @@ test('compact model rows keep fee and route details accessible', async ({ page }
   await expect(row.locator('.collapsed-route-tag')).toBeVisible()
   await expectContained(page)
   await screenshot(page, 'models-compact-desktop.png')
+})
+
+for (const empty of [false, true]) test(`provider list ${empty ? 'without' : 'with'} models has no critical or serious accessibility violations`, async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1100 })
+  await mockCatalog(page)
+  if (empty) await page.route('**/admin/providers', route => route.fulfill({ json: [] }))
+  await page.goto('providers')
+  await expect(page.getByRole('heading', { level: 1, name: '供应商管理' })).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState === 'finished' || animation.playState === 'idle'))
+  const results = await new AxeBuilder({ page }).analyze()
+  const violations = results.violations.filter(item => item.impact === 'critical' || item.impact === 'serious')
+  expect(violations.map(item => ({ id: item.id, help: item.help, nodes: item.nodes.map(node => node.target) }))).toEqual([])
 })
 
 test('provider model cards show configured units, long names and working actions', async ({ page }) => {
