@@ -244,10 +244,6 @@ class Model(Base):
         onupdate=func.now(),
     )
 
-    aliases: Mapped[list[ModelAlias]] = relationship(
-        back_populates="model",
-        cascade="all, delete-orphan",
-    )
     routes: Mapped[list[ModelRoute]] = relationship(
         back_populates="model",
         cascade="all, delete-orphan",
@@ -335,21 +331,6 @@ class ModelTimePriceRule(Base):
     cache_write_12h_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(20, 8))
 
     model: Mapped[Model] = relationship(back_populates="time_price_rules")
-
-
-class ModelAlias(Base):
-    __tablename__ = "model_aliases"
-    __table_args__ = (
-        UniqueConstraint("model_id", "alias", name="uq_model_aliases_model_alias"),
-        Index("ix_model_aliases_alias", "alias"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    model_id: Mapped[int] = mapped_column(ForeignKey("models.id"))
-    alias: Mapped[str] = mapped_column(String(255))
-    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
-
-    model: Mapped[Model] = relationship(back_populates="aliases")
 
 
 class ModelRoute(Base):

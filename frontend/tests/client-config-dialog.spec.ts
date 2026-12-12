@@ -154,7 +154,6 @@ describe('客户端配置对话框', () => {
       cache_write_price_per_million: '2.5',
       price_multiplier: 1,
       enabled: true,
-      aliases: [],
       routing_strategy: 'weighted_random',
       created_at: '2026-09-07T00:00:00Z',
       updated_at: '2026-09-07T00:00:00Z',

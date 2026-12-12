@@ -535,13 +535,6 @@ export interface CatalogImportResult {
   routes_updated: number
 }
 
-export interface ModelAliasInput {
-  alias: string
-  enabled?: boolean
-}
-
-export type AliasInput = string | ModelAliasInput
-
 export type ModelType = 'text' | 'image' | 'text_to_image' | 'audio' | 'video' | 'embedding'
 
 export interface ModelPriceTierInput {
@@ -608,7 +601,6 @@ export interface ModelCreate {
   cache_write_price_per_million?: string
   price_multiplier?: number
   enabled?: boolean
-  aliases?: AliasInput[]
   routing_strategy?: RoutingStrategy
   price_tiers?: ModelPriceTierInput[]
   time_price_rules?: ModelTimePriceRuleInput[]
@@ -631,16 +623,9 @@ export interface ModelUpdate {
   cache_write_price_per_million?: string | null
   price_multiplier?: number | null
   enabled?: boolean | null
-  aliases?: AliasInput[] | null
   routing_strategy?: RoutingStrategy | null
   price_tiers?: ModelPriceTierInput[] | null
   time_price_rules?: ModelTimePriceRuleInput[] | null
-}
-
-export interface ModelAliasResponse {
-  id: number
-  alias: string
-  enabled: boolean
 }
 
 export interface ModelResponse {
@@ -661,7 +646,6 @@ export interface ModelResponse {
   cache_write_price_per_million: string
   price_multiplier: number | string
   enabled: boolean
-  aliases: ModelAliasResponse[]
   routing_strategy: RoutingStrategy
   created_at: string
   updated_at: string

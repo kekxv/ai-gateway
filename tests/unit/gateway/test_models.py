@@ -6,7 +6,6 @@ def test_openai_model_response_exposes_optional_model_capabilities() -> None:
     response = _openai_model(
         SelectableModel(
             selectable_id="multimodal-model",
-            canonical_name="multimodal-model",
             display_name="Multimodal Model",
             model_types=[ModelType.TEXT, ModelType.IMAGE],
             model_type=ModelType.TEXT,
@@ -27,7 +26,6 @@ def test_openai_model_response_accepts_string_capabilities_from_schema_bootstrap
     response = _openai_model(
         SelectableModel(
             selectable_id="bootstrap-model",
-            canonical_name="bootstrap-model",
             display_name="Bootstrap Model",
             model_types=["text", "image"],  # type: ignore[list-item]
             model_type="text",  # type: ignore[arg-type]

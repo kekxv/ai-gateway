@@ -2,21 +2,21 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Plus, Search } from '@element-plus/icons-vue'
 import {
-  ElAlert,
   ElButton,
   ElEmpty,
   ElIcon,
   ElInput,
+  ElMessage,
   ElMessageBox,
   ElResult,
   ElSkeleton,
   ElSkeletonItem,
 } from 'element-plus'
-import 'element-plus/theme-chalk/el-alert.css'
 import 'element-plus/theme-chalk/el-button.css'
 import 'element-plus/theme-chalk/el-empty.css'
 import 'element-plus/theme-chalk/el-input.css'
 import 'element-plus/theme-chalk/el-message-box.css'
+import 'element-plus/theme-chalk/el-message.css'
 import 'element-plus/theme-chalk/el-overlay.css'
 import 'element-plus/theme-chalk/el-result.css'
 import 'element-plus/theme-chalk/el-skeleton.css'
@@ -53,20 +53,9 @@ import RouteFormDrawer from '@/components/models/RouteFormDrawer.vue'
 import ModelCard from '@/components/models/ModelCard.vue'
 import { useAuthStore } from '@/stores/auth'
 
-type NoticeType = 'success' | 'warning' | 'error'
 type ModelOperation = 'edit' | 'delete' | 'disable' | 'toggle'
 type RouteOperation = 'edit' | 'delete' | 'disable' | 'recover'
 type ModelStatusFilter = 'all' | 'enabled' | 'disabled'
-
-interface Notice {
-  type: NoticeType
-  text: string
-  conflictId?: number
-}
-
-interface RouteNotice extends Notice {
-  modelId: number
-}
 
 interface RouteOperationState {
   modelId: number
@@ -86,8 +75,6 @@ const loading = ref(true)
 const catalogReady = ref(false)
 const loadError = ref('')
 const routesLoading = ref(true)
-const modelNotice = ref<Notice | null>(null)
-const routeNotice = ref<RouteNotice | null>(null)
 const modelDrawerOpen = ref(false)
 const routeDrawerOpen = ref(false)
 const editingModel = ref<ModelResponse | null>(null)
@@ -127,7 +114,7 @@ const filteredModels = computed(() => {
   const query = searchText.value.trim().toLocaleLowerCase('zh-CN')
   if (query !== '') {
     result = result.filter((model) =>
-      [model.display_name, model.canonical_name, ...model.aliases.map((alias) => alias.alias)].some(
+      [model.display_name, model.canonical_name].some(
         (value) => value.toLocaleLowerCase('zh-CN').includes(query),
       ),
     )
@@ -420,10 +407,7 @@ async function saveModel(payload: ModelCreate | ModelUpdate): Promise<void> {
     modelDrawerOpen.value = false
     editingModel.value = null
     if (modelId !== undefined) finishModelOperation(modelId, 'edit')
-    modelNotice.value = {
-      type: 'success',
-      text: isCreate ? '模型已创建' : '模型设置已保存',
-    }
+    ElMessage.success(isCreate ? '模型已创建' : '模型设置已保存')
   } catch (error: unknown) {
     if (
       mounted &&
@@ -431,7 +415,7 @@ async function saveModel(payload: ModelCreate | ModelUpdate): Promise<void> {
       activeModelSaveToken === token &&
       modelDrawerSession === session
     ) {
-      modelNotice.value = { type: 'error', text: errorText(error, '模型保存失败') }
+      ElMessage.error(errorText(error, '模型保存失败'))
     }
   } finally {
     if (activeModelSaveToken === token) {
@@ -538,11 +522,7 @@ async function saveRoute(payload: ModelRouteCreate | ModelRouteUpdate): Promise<
     editingRoute.value = null
     routeDrawerModelId.value = null
     if (routeId !== undefined) finishRouteOperation(routeId, modelId, 'edit')
-    routeNotice.value = {
-      type: 'success',
-      text: isCreate ? '模型路由已创建' : '模型路由已保存',
-      modelId,
-    }
+    ElMessage.success(isCreate ? '模型路由已创建' : '模型路由已保存')
   } catch (error: unknown) {
     if (
       mounted &&
@@ -550,11 +530,7 @@ async function saveRoute(payload: ModelRouteCreate | ModelRouteUpdate): Promise<
       activeRouteSaveToken === token &&
       routeDrawerSession === session
     ) {
-      routeNotice.value = {
-        type: 'error',
-        text: errorText(error, '模型路由保存失败'),
-        modelId,
-      }
+      ElMessage.error(errorText(error, '模型路由保存失败'))
     }
   } finally {
     if (activeRouteSaveToken === token) {
@@ -574,6 +550,7 @@ async function removeModel(model: ModelResponse): Promise<void> {
     !beginModelOperation(model.id, 'delete')
   ) return
   const controller = operationController()
+  let disableConfirmed = false
   try {
     await ElMessageBox.confirm(
       `确定删除模型“${model.display_name}”吗？关联且无历史记录的路由也会被删除。`,
@@ -599,18 +576,23 @@ async function removeModel(model: ModelResponse): Promise<void> {
     deletedModelIds.add(model.id)
     models.value = models.value.filter((item) => item.id !== model.id)
     allRoutes.value = allRoutes.value.filter((route) => route.model_id !== model.id)
-    modelNotice.value = { type: 'success', text: `模型“${model.display_name}”已删除` }
+    ElMessage.success(`模型“${model.display_name}”已删除`)
   } catch (error: unknown) {
     if (!isCurrentModelOperation(controller, model.id, 'delete')) return
     if (error instanceof ApiError && error.code === 'model_has_history') {
       nonDeletableModelIds.value = new Set(nonDeletableModelIds.value).add(model.id)
-      modelNotice.value = {
-        type: 'warning',
-        text: '模型已有请求历史，不能直接删除；可以改为停用。',
-        conflictId: model.id,
+      try {
+        await ElMessageBox.confirm(
+          `模型“${model.display_name}”已有请求历史，无法删除。是否改为停用？`,
+          '模型已有请求历史',
+          { confirmButtonText: '改为停用', cancelButtonText: '取消', type: 'warning' },
+        )
+        disableConfirmed = true
+      } catch {
+        // The user dismissed the confirmation.
       }
     } else {
-      modelNotice.value = { type: 'error', text: errorText(error, '模型删除失败') }
+      ElMessage.error(errorText(error, '模型删除失败'))
     }
   } finally {
     operationControllers.delete(controller)
@@ -618,10 +600,15 @@ async function removeModel(model: ModelResponse): Promise<void> {
       finishModelOperation(model.id, 'delete')
     }
   }
+  if (disableConfirmed && mounted && !controller.signal.aborted) {
+    await disableModel(model.id)
+  }
 }
 
 async function disableModel(modelId: number): Promise<void> {
   if (
+    !mounted ||
+    !models.value.some((model) => model.id === modelId) ||
     !catalogReady.value ||
     loading.value ||
     controlsLocked.value ||
@@ -632,10 +619,10 @@ async function disableModel(modelId: number): Promise<void> {
     const updated = await updateModel(modelId, { enabled: false }, controller.signal)
     if (updated.id !== modelId || !isCurrentModelOperation(controller, modelId, 'disable')) return
     replaceModel(updated)
-    modelNotice.value = { type: 'success', text: `模型“${updated.display_name}”已停用` }
+    ElMessage.success(`模型“${updated.display_name}”已停用`)
   } catch (error: unknown) {
     if (isCurrentModelOperation(controller, modelId, 'disable')) {
-      modelNotice.value = { type: 'error', text: errorText(error, '模型停用失败') }
+      ElMessage.error(errorText(error, '模型停用失败'))
     }
   } finally {
     operationControllers.delete(controller)
@@ -657,13 +644,10 @@ async function toggleModel(model: ModelResponse): Promise<void> {
     const updated = await updateModel(model.id, { enabled: !model.enabled }, controller.signal)
     if (updated.id !== model.id || !isCurrentModelOperation(controller, model.id, 'toggle')) return
     replaceModel(updated)
-    modelNotice.value = {
-      type: 'success',
-      text: `模型“${updated.display_name}”已${updated.enabled ? '启用' : '停用'}`,
-    }
+    ElMessage.success(`模型“${updated.display_name}”已${updated.enabled ? '启用' : '停用'}`)
   } catch (error: unknown) {
     if (isCurrentModelOperation(controller, model.id, 'toggle')) {
-      modelNotice.value = { type: 'error', text: errorText(error, '模型状态更新失败') }
+      ElMessage.error(errorText(error, '模型状态更新失败'))
     }
   } finally {
     operationControllers.delete(controller)
@@ -706,18 +690,10 @@ async function removeRoute(route: ModelRouteResponse): Promise<void> {
     stateRevision += 1
     deletedRouteIds.add(route.id)
     allRoutes.value = allRoutes.value.filter((item) => item.id !== route.id)
-    routeNotice.value = {
-      type: 'success',
-      text: `路由“${route.upstream_model}”已删除`,
-      modelId,
-    }
+    ElMessage.success(`路由“${route.upstream_model}”已删除`)
   } catch (error: unknown) {
     if (!isCurrentRouteOperation(controller, route.id, modelId, 'delete')) return
-    routeNotice.value = {
-      type: 'error',
-      text: errorText(error, '模型路由删除失败'),
-      modelId,
-    }
+    ElMessage.error(errorText(error, '模型路由删除失败'))
   } finally {
     operationControllers.delete(controller)
     if (isCurrentRouteOperation(controller, route.id, modelId, 'delete')) {
@@ -743,18 +719,10 @@ async function disableRoute(routeId: number, modelId: number): Promise<void> {
       !isCurrentRouteOperation(controller, routeId, modelId, 'disable')
     ) return
     replaceRoute(updated)
-    routeNotice.value = {
-      type: 'success',
-      text: `路由“${updated.upstream_model}”已停用`,
-      modelId,
-    }
+    ElMessage.success(`路由“${updated.upstream_model}”已停用`)
   } catch (error: unknown) {
     if (isCurrentRouteOperation(controller, routeId, modelId, 'disable')) {
-      routeNotice.value = {
-        type: 'error',
-        text: errorText(error, '模型路由停用失败'),
-        modelId,
-      }
+      ElMessage.error(errorText(error, '模型路由停用失败'))
     }
   } finally {
     operationControllers.delete(controller)
@@ -781,18 +749,10 @@ async function recoverRoute(routeId: number, modelId: number): Promise<void> {
       !isCurrentRouteOperation(controller, routeId, modelId, 'recover')
     ) return
     replaceRoute(updated)
-    routeNotice.value = {
-      type: 'success',
-      text: `路由“${updated.upstream_model}”已恢复`,
-      modelId,
-    }
+    ElMessage.success(`路由“${updated.upstream_model}”已恢复`)
   } catch (error: unknown) {
     if (isCurrentRouteOperation(controller, routeId, modelId, 'recover')) {
-      routeNotice.value = {
-        type: 'error',
-        text: errorText(error, '模型路由恢复失败'),
-        modelId,
-      }
+      ElMessage.error(errorText(error, '模型路由恢复失败'))
     }
   } finally {
     operationControllers.delete(controller)
@@ -823,7 +783,7 @@ onBeforeUnmount(() => {
   <div class="route-page">
     <PageHeader
       :title="auth.isAdmin ? '模型管理' : '可用模型'"
-      :description="auth.isAdmin ? '管理对外模型名称、别名、用户价格与供应商路由。' : '浏览当前可调用的模型、别名与计费价格。'"
+      :description="auth.isAdmin ? '管理对外模型名称、用户价格与供应商路由。' : '浏览当前可调用的模型与计费价格。'"
     >
       <template v-if="auth.isAdmin" #actions>
         <ElButton
@@ -838,37 +798,6 @@ onBeforeUnmount(() => {
         <a v-if="auth.isAdmin" class="comparison-link" :href="priceComparisonUrl">价格对比</a>
       </template>
     </PageHeader>
-
-    <div v-if="auth.isAdmin && modelNotice" data-test="model-notice" class="notice-row">
-      <ElAlert
-        :type="modelNotice.type"
-        :title="modelNotice.text"
-        show-icon
-        closable
-        @close="modelNotice = null"
-      />
-      <ElButton
-        v-if="modelNotice.conflictId !== undefined"
-        :data-test="`disable-model-${String(modelNotice.conflictId)}`"
-        type="warning"
-        plain
-        :loading="modelOperations.get(modelNotice.conflictId) === 'disable'"
-        :disabled="controlsLocked"
-        @click="disableModel(modelNotice.conflictId)"
-      >
-        改为停用
-      </ElButton>
-    </div>
-
-    <div v-if="auth.isAdmin && routeNotice" data-test="route-notice" class="notice-row">
-      <ElAlert
-        :type="routeNotice.type"
-        :title="routeNotice.text"
-        show-icon
-        closable
-        @close="routeNotice = null"
-      />
-    </div>
 
     <section class="model-panel page-card" aria-labelledby="model-list-heading">
       <div class="panel-toolbar">
@@ -902,7 +831,7 @@ onBeforeUnmount(() => {
             data-test="model-search"
             class="model-search"
             clearable
-            placeholder="搜索显示名称、规范名称或别名"
+            placeholder="搜索显示名称或规范名称"
             aria-label="搜索模型"
           >
             <template #prefix><ElIcon><Search /></ElIcon></template>
@@ -1128,17 +1057,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.notice-row {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-  margin-bottom: 1rem;
-}
-
-.notice-row :deep(.el-alert) {
-  flex: 1;
-}
-
 .model-panel {
   overflow: hidden;
 }
@@ -1304,8 +1222,7 @@ code,
 }
 
 @media (max-width: 720px) {
-  .panel-toolbar,
-  .notice-row {
+  .panel-toolbar {
     align-items: stretch;
     flex-direction: column;
   }

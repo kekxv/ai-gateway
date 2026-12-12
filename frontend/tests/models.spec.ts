@@ -55,10 +55,6 @@ const modelFixture: ModelResponse = {
   cache_write_price_per_million: '2.50000000',
   price_multiplier: 1.0,
   enabled: true,
-  aliases: [
-    { id: 101, alias: 'fast-chat', enabled: true },
-    { id: 102, alias: 'legacy-chat', enabled: false },
-  ],
   routing_strategy: 'weighted_random',
   created_at: '2026-07-22T08:00:00Z',
   updated_at: '2026-07-22T08:00:00Z',
@@ -73,7 +69,6 @@ const scientificZeroFixture: ModelResponse = {
   output_price_per_million: '0E-8',
   cache_read_price_per_million: '0E-8',
   cache_write_price_per_million: '0E-8',
-  aliases: [],
 }
 
 const providerFixture: ProviderResponse = {
@@ -144,6 +139,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  ElMessageBox.close()
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
   server.resetHandlers()
@@ -190,7 +186,36 @@ function useCatalog(
   )
 }
 
-describe('模型与别名管理', () => {
+describe('模型管理', () => {
+  it('模型卡片和表单不再提供别名管理', async () => {
+    useCatalog()
+    const wrapper = mount(ModelsView, { attachTo: document.body })
+    await flushPromises()
+    const card = wrapper.get('[data-test="model-card-1"]')
+    expect(card.find('.aliases-section').exists()).toBe(false)
+    await wrapper.get('[data-test="edit-model-1"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="add-model-alias"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('模型别名')
+    wrapper.unmount()
+  })
+
+  it('模型删除存在历史时用弹窗询问是否停用', async () => {
+    useCatalog()
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValueOnce({ value: '', action: 'confirm' } as MessageBoxData)
+    server.use(http.delete('/admin/models/1', () => HttpResponse.json({ detail: { code: 'model_has_history', message: 'history' } }, { status: 409 })))
+    const wrapper = mount(ModelsView, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[data-test="delete-model-1"]').trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('.el-message-box__title')?.textContent).toContain('模型已有请求历史')
+    expect(document.body.querySelector('.el-message-box__content')?.textContent).toContain('改为停用')
+    document.querySelector<HTMLElement>('.el-message-box__btns .el-button:not(.el-button--primary)')?.click()
+    await new Promise((resolve) => window.setTimeout(resolve, 120))
+    await flushPromises()
+    expect(wrapper.get('[data-test="model-status-1"]').text()).toContain('已启用')
+    wrapper.unmount()
+  })
   it('按模型分类筛选并显示自定义分类，提供独立价格对比入口', async () => {
     vi.stubEnv('BASE_URL', '/console/')
     useCatalog([{ ...modelFixture, category: 'openai' }, { ...modelFixture, id: 2, canonical_name: 'local', display_name: 'Local', category: '本地模型' }])
@@ -235,7 +260,6 @@ describe('模型与别名管理', () => {
         HttpResponse.json([
           {
             ...modelFixture,
-            aliases: modelFixture.aliases.filter((alias) => alias.enabled),
           },
         ]),
       ),
@@ -258,8 +282,7 @@ describe('模型与别名管理', () => {
 
     expect(wrapper.get('.page-header h1').text()).toBe('可用模型')
     expect(wrapper.get('[data-test="model-card-1"]').text()).toContain('GPT 4.1')
-    expect(wrapper.text()).toContain('fast-chat')
-    expect(wrapper.text()).not.toContain('legacy-chat')
+    expect(wrapper.text()).not.toContain('别名')
     expect(wrapper.find('[data-test="create-model"]').exists()).toBe(false)
     expect(wrapper.find('[data-test^="edit-model-"]').exists()).toBe(false)
     expect(wrapper.find('[data-test^="delete-model-"]').exists()).toBe(false)
@@ -422,7 +445,7 @@ describe('模型与别名管理', () => {
     wrapper.unmount()
   })
 
-  it('提交启用状态别名对象并原样保留精确价格字符串', async () => {
+  it('提交模型并原样保留精确价格字符串', async () => {
     const onSubmit = vi.fn()
     const wrapper = mount(ModelFormDrawer, {
       props: { modelValue: true, model: null, submitting: false, onSubmit },
@@ -436,9 +459,6 @@ describe('模型与别名管理', () => {
     await wrapper.get('[data-test="model-output-price"]').setValue('8.00000000')
     await wrapper.get('[data-test="model-cache-read-price"]').setValue('0.50000000')
     await wrapper.get('[data-test="model-cache-write-price"]').setValue('2.50000000')
-    await wrapper.get('[data-test="add-model-alias"]').trigger('click')
-    await wrapper.get('[data-test="model-alias-0"]').setValue('fast-chat')
-    await wrapper.get('[data-test="model-alias-enabled-0"]').trigger('click')
     await wrapper.get('[data-test="model-submit"]').trigger('click')
 
     expect(onSubmit).toHaveBeenCalledWith({
@@ -455,7 +475,6 @@ describe('模型与别名管理', () => {
       price_tiers: [],
       time_price_rules: [],
       enabled: true,
-      aliases: [{ alias: 'fast-chat', enabled: false }],
       routing_strategy: 'weighted_random',
     })
     wrapper.unmount()
@@ -1043,59 +1062,6 @@ describe('模型与别名管理', () => {
     wrapper.unmount()
   })
 
-  it('允许别名与本模型规范名称相同', async () => {
-    const onSubmit = vi.fn()
-    const wrapper = mount(ModelFormDrawer, {
-      props: { modelValue: true, model: null, submitting: false, onSubmit },
-      attachTo: document.body,
-    })
-    await flushPromises()
-
-    await wrapper.get('[data-test="model-canonical-name"]').setValue('gpt-4.1')
-    await wrapper.get('[data-test="model-display-name"]').setValue('GPT 4.1')
-    await wrapper.get('[data-test="model-input-price"]').setValue('0')
-    await wrapper.get('[data-test="model-output-price"]').setValue('0')
-    await wrapper.get('[data-test="add-model-alias"]').trigger('click')
-    await wrapper.get('[data-test="model-alias-0"]').setValue('gpt-4.1')
-    await wrapper.get('[data-test="model-submit"]').trigger('click')
-
-    expect(onSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        canonical_name: 'gpt-4.1',
-        aliases: [{ alias: 'gpt-4.1', enabled: true }],
-      }),
-    )
-    wrapper.unmount()
-  })
-
-  it('拒绝重复别名，并聚焦第一条错误', async () => {
-    const onSubmit = vi.fn()
-    const wrapper = mount(ModelFormDrawer, {
-      props: { modelValue: true, model: null, submitting: false, onSubmit },
-      attachTo: document.body,
-    })
-    await flushPromises()
-
-    await wrapper.get('[data-test="model-canonical-name"]').setValue('gpt-4.1')
-    await wrapper.get('[data-test="model-display-name"]').setValue('GPT 4.1')
-    await wrapper.get('[data-test="model-input-price"]').setValue('0')
-    await wrapper.get('[data-test="model-output-price"]').setValue('0')
-    await wrapper.get('[data-test="add-model-alias"]').trigger('click')
-    await wrapper.get('[data-test="add-model-alias"]').trigger('click')
-    const firstAlias = wrapper.get('[data-test="model-alias-0"]')
-    await firstAlias.setValue('shared-alias')
-    await wrapper.get('[data-test="model-alias-1"]').setValue('shared-alias')
-    await wrapper.get('[data-test="model-submit"]').trigger('click')
-    await waitForFormErrors()
-
-    expect(wrapper.get('[data-validation="model-alias-1"] .el-form-item__error').text()).toContain(
-      '别名不能重复',
-    )
-    expect(document.activeElement).toBe(wrapper.get('[data-test="model-alias-1"]').element)
-    expect(onSubmit).not.toHaveBeenCalled()
-    wrapper.unmount()
-  })
-
   it('价格只接受最多十二位整数和八位小数且不经过浮点转换', async () => {
     const onSubmit = vi.fn()
     const wrapper = mount(ModelFormDrawer, {
@@ -1123,10 +1089,7 @@ describe('模型与别名管理', () => {
   it('模型有历史记录时保留模型并提供真实的停用 PATCH 操作', async () => {
     const patchBodies: unknown[] = []
     useCatalog()
-    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue({
-      value: '',
-      action: 'confirm',
-    } as MessageBoxData)
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValueOnce({ value: '', action: 'confirm' } as MessageBoxData)
     server.use(
       http.delete('/admin/models/1', () =>
         HttpResponse.json(
@@ -1150,9 +1113,9 @@ describe('模型与别名管理', () => {
     await wrapper.get('[data-test="delete-model-1"]').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('GPT 4.1')
-    expect(wrapper.get('[data-test="model-notice"]').text()).toContain('请求历史')
-
-    await wrapper.get('[data-test="disable-model-1"]').trigger('click')
+    expect(document.body.querySelector('.el-message-box__title')?.textContent).toContain('模型已有请求历史')
+    document.querySelector<HTMLElement>('.el-message-box__btns .el-button--primary')?.click()
+    await new Promise((resolve) => window.setTimeout(resolve, 120))
     await flushPromises()
     expect(patchBodies).toEqual([{ enabled: false }])
     expect(wrapper.get('[data-test="model-status-1"]').text()).toContain('已停用')
@@ -1238,7 +1201,7 @@ describe('模型与别名管理', () => {
     expect(wrapper.find('[data-test="model-card-1"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="model-card-2"]').text()).toContain('零价格模型')
     expect(wrapper.find('[data-test="price-comparison-open"]').exists()).toBe(false)
-    expect(wrapper.get('[data-test="model-notice"]').text()).toContain('已删除')
+    expect(document.body.querySelector('.el-message')?.textContent).toContain('已删除')
     wrapper.unmount()
   })
 
@@ -1259,7 +1222,6 @@ describe('模型与别名管理', () => {
           ...modelFixture,
           ...payload,
           id: 3,
-          aliases: [],
         })
       }),
     )
@@ -1310,7 +1272,6 @@ describe('模型与别名管理', () => {
           ...modelFixture,
           ...payload,
           id: 3,
-          aliases: [],
         })
       }),
     )

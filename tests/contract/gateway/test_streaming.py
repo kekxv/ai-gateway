@@ -23,7 +23,7 @@ from ai_gateway.billing.service import BalanceReservation, ReservationRecovery, 
 from ai_gateway.core.config import Settings
 from ai_gateway.core.enums import ApiKeyScope, Protocol
 from ai_gateway.core.security import encrypt_secret
-from ai_gateway.db.models import ApiKey, Model, ModelAlias, User
+from ai_gateway.db.models import ApiKey, Model, User
 from ai_gateway.gateway.claude import router as claude_router
 from ai_gateway.gateway.dependencies import get_gateway_service
 from ai_gateway.gateway.gemini import router as gemini_router
@@ -160,7 +160,6 @@ async def _catalog(session: AsyncSession) -> Model:
         input_price_per_million=Decimal("0.1"),
         output_price_per_million=Decimal("0.2"),
     )
-    model.aliases.append(ModelAlias(alias=f"alias-{uuid4()}"))
     session.add_all((user, model))
     await session.flush()
     return model
@@ -760,7 +759,7 @@ async def test_first_read_network_error_fails_over_before_response_start(
 ) -> None:
     settings = _settings()
     model = await _catalog(session)
-    alias = model.aliases[0].alias
+    alias = model.canonical_name
     routes = [
         _route(model.id, 71, "first-read-fails", settings),
         _route(model.id, 72, "second-read-works", settings),
@@ -818,7 +817,7 @@ async def test_same_protocol_openai_preserves_explicit_include_usage_false(
 ) -> None:
     settings = _settings()
     model = await _catalog(session)
-    alias = model.aliases[0].alias
+    alias = model.canonical_name
     route = _route(model.id, 73, "same-protocol-options", settings)
     seen_payload: dict[str, object] = {}
 
@@ -854,7 +853,7 @@ async def test_malformed_first_sse_returns_native_error_before_200_start(
 ) -> None:
     settings = _settings()
     model = await _catalog(session)
-    alias = model.aliases[0].alias
+    alias = model.canonical_name
     route = _route(model.id, 81, "malformed", settings)
     stream = ChunkStream((b"data: not-json\n\n",))
 
@@ -901,7 +900,7 @@ async def test_read_error_after_prefetch_never_retries_another_route(
 ) -> None:
     settings = _settings()
     model = await _catalog(session)
-    alias = model.aliases[0].alias
+    alias = model.canonical_name
     routes = [
         _route(model.id, 91, "committed", settings),
         _route(model.id, 92, "must-not-run", settings),
@@ -949,7 +948,7 @@ async def test_incomplete_cross_protocol_eof_after_prefetch_records_failure(
 ) -> None:
     settings = _settings()
     model = await _catalog(session)
-    alias = model.aliases[0].alias
+    alias = model.canonical_name
     route = _route(model.id, 93, "incomplete", settings)
     frames = _source_frames(Protocol.OPENAI)
     stream = ChunkStream((frames[0], frames[1], frames[-1]))
@@ -994,7 +993,7 @@ async def test_same_protocol_truncated_eof_records_upstream_failure(
 ) -> None:
     settings = _settings()
     model = await _catalog(session)
-    alias = model.aliases[0].alias
+    alias = model.canonical_name
     route = _route(model.id, 100 + CHAT_PROTOCOLS.index(protocol), "truncated", settings, protocol)
     complete_frames = _source_frames(protocol)
     stream = ChunkStream(complete_frames[:-1])
@@ -1042,7 +1041,7 @@ async def test_fast_long_stream_does_not_write_recovery_for_every_frame(
 ) -> None:
     settings = _settings()
     model = await _catalog(session)
-    alias = model.aliases[0].alias
+    alias = model.canonical_name
     route = _route(model.id, 109, "fast-long-stream", settings)
     frames = _long_openai_stream_frames(100)
     stream = ChunkStream(frames)
@@ -1086,7 +1085,7 @@ async def test_long_running_stream_checkpoints_periodically_without_per_frame_wr
     monkeypatch.setattr(gateway_service_module, "monotonic", lambda: clock[0])
     settings = _settings()
     model = await _catalog(session)
-    alias = model.aliases[0].alias
+    alias = model.canonical_name
     route = _route(model.id, 109, "slow-long-stream", settings)
     frames = _long_openai_stream_frames(20)
     stream = ChunkStream(
@@ -1127,7 +1126,7 @@ async def test_complete_stream_retains_recovery_snapshot_when_final_settlement_f
 ) -> None:
     settings = _settings()
     model = await _catalog(session)
-    alias = model.aliases[0].alias
+    alias = model.canonical_name
     route = _route(model.id, 110, "settlement-fails", settings)
     frames = _source_frames(Protocol.OPENAI)
     stream = ChunkStream(frames)

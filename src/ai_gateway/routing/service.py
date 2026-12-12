@@ -14,7 +14,7 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ai_gateway.auth.api_key import ApiKeyPrincipal
+from ai_gateway.auth.api_key import ApiKeyPrincipal, model_provider_scope_condition
 from ai_gateway.catalog.schemas import ResolvedModel
 from ai_gateway.core.config import Settings
 from ai_gateway.core.enums import ApiKeyScope, Protocol, RouteRuntimeState
@@ -396,9 +396,10 @@ def _scope_condition(
     model_allowed = route.model_id.in_(principal.model_ids) if principal.model_ids else false()
     if principal.scope is ApiKeyScope.PROVIDERS:
         return provider_allowed
+    provider_model_scope = model_provider_scope_condition(route, principal)
     if principal.scope is ApiKeyScope.MODELS:
-        return model_allowed
-    return and_(provider_allowed, model_allowed)
+        return and_(model_allowed, provider_model_scope)
+    return and_(provider_allowed, model_allowed, provider_model_scope)
 
 
 def _health_condition(route: Any, now: datetime) -> Any:

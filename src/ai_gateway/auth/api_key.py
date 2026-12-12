@@ -4,16 +4,16 @@ import hmac
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
-from typing import Annotated, NoReturn
+from typing import Annotated, Any, NoReturn
 
 from fastapi import Depends, Request, status
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from ai_gateway.auth.service import raise_auth_error
 from ai_gateway.core.enums import ApiKeyScope
-from ai_gateway.db.models import ApiKey
+from ai_gateway.db.models import ApiKey, ApiKeyModelProviderScope
 from ai_gateway.db.session import get_session
 
 
@@ -24,6 +24,7 @@ class ApiKeyPrincipal:
     scope: ApiKeyScope
     provider_ids: frozenset[int] = frozenset()
     model_ids: frozenset[int] = frozenset()
+    model_provider_scopes: frozenset[tuple[int, int]] = frozenset()
 
 
 def authorize_scope(
@@ -35,11 +36,37 @@ def authorize_scope(
         return True
     provider_allowed = provider_id in principal.provider_ids
     model_allowed = model_id in principal.model_ids
+    model_provider_allowed = _provider_scope_allowed(principal, model_id, provider_id)
     if principal.scope is ApiKeyScope.PROVIDERS:
         return provider_allowed
     if principal.scope is ApiKeyScope.MODELS:
-        return model_allowed
-    return provider_allowed and model_allowed
+        return model_allowed and model_provider_allowed
+    return provider_allowed and model_allowed and model_provider_allowed
+
+
+def model_provider_scope_condition(route: Any, principal: ApiKeyPrincipal) -> Any:
+    """Limit converted legacy grants to providers that served their original model."""
+    if not principal.model_provider_scopes:
+        return true()
+    route_model_id = route.model_id
+    route_provider_id = route.provider_id
+    restricted_ids = {model_id for model_id, _provider_id in principal.model_provider_scopes}
+    allowed_pairs = or_(
+        *(
+            and_(route_model_id == model_id, route_provider_id == provider_id)
+            for model_id, provider_id in principal.model_provider_scopes
+        )
+    )
+    return and_(or_(route_model_id.not_in(restricted_ids), allowed_pairs))
+
+
+def _provider_scope_allowed(
+    principal: ApiKeyPrincipal,
+    model_id: int,
+    provider_id: int,
+) -> bool:
+    restricted = {model for model, _provider in principal.model_provider_scopes}
+    return model_id not in restricted or (model_id, provider_id) in principal.model_provider_scopes
 
 
 async def authenticate_api_key(raw_key: str, session: AsyncSession) -> ApiKeyPrincipal:
@@ -75,6 +102,17 @@ async def authenticate_api_key(raw_key: str, session: AsyncSession) -> ApiKeyPri
         scope=api_key.scope,
         provider_ids=frozenset(link.provider_id for link in api_key.provider_links),
         model_ids=frozenset(link.model_id for link in api_key.model_links),
+        model_provider_scopes=frozenset(
+            (int(row.model_id), int(row.provider_id))
+            for row in (
+                await session.execute(
+                    select(
+                        ApiKeyModelProviderScope.model_id,
+                        ApiKeyModelProviderScope.provider_id,
+                    ).where(ApiKeyModelProviderScope.api_key_id == api_key.id)
+                )
+            )
+        ),
     )
     await session.commit()
     return principal

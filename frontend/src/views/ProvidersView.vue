@@ -209,7 +209,7 @@ async function importCatalogFile(event: Event): Promise<void> {
 
     try {
       await ElMessageBox.confirm(
-        '导入会按名称合并目录中的供应商、模型、别名和路由，且不会删除未包含的现有资源。是否继续？',
+        '导入会按名称合并目录中的供应商、模型和路由，且不会删除未包含的现有资源。是否继续？',
         '合并目录配置',
         { confirmButtonText: '确认合并', cancelButtonText: '取消', type: 'warning' },
       )

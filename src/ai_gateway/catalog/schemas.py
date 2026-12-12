@@ -352,16 +352,6 @@ class ProviderResponse(BaseModel):
     balance: ProviderBalanceResponse = Field(default_factory=ProviderBalanceResponse)
 
 
-class ModelAliasInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    alias: CatalogName
-    enabled: bool = True
-
-
-AliasInput = CatalogName | ModelAliasInput
-
-
 class ModelPriceTierInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -442,20 +432,18 @@ class ModelCreate(BaseModel):
     cache_write_30m_price_per_million: Price | None = None
     cache_write_12h_price_per_million: Price | None = None
     enabled: bool = True
-    aliases: list[AliasInput] = Field(default_factory=list)
     routing_strategy: RoutingStrategy = "weighted_random"
     price_multiplier: PriceMultiplier = Decimal("1.00")
     price_tiers: list[ModelPriceTierInput] = Field(default_factory=list)
     time_price_rules: list[ModelTimePriceRuleInput] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def validate_aliases(self) -> ModelCreate:
+    def validate_model(self) -> ModelCreate:
         if "model_types" in self.model_fields_set:
             self.model_types = normalized_model_types(self.model_types)
             self.model_type = self.model_types[0]
         else:
             self.model_types = [self.model_type]
-        _validate_unique_aliases(self.aliases)
         _validate_price_tiers(self.price_tiers)
         return self
 
@@ -480,30 +468,21 @@ class ModelUpdate(BaseModel):
     cache_write_30m_price_per_million: Price | None = None
     cache_write_12h_price_per_million: Price | None = None
     enabled: bool | None = None
-    aliases: list[AliasInput] | None = None
     routing_strategy: RoutingStrategy | None = None
     price_multiplier: PriceMultiplier | None = None
     price_tiers: list[ModelPriceTierInput] | None = None
     time_price_rules: list[ModelTimePriceRuleInput] | None = None
 
     @model_validator(mode="after")
-    def validate_aliases(self) -> ModelUpdate:
+    def validate_model(self) -> ModelUpdate:
         if self.model_types is not None:
             self.model_types = normalized_model_types(self.model_types)
             self.model_type = self.model_types[0]
         elif self.model_type is not None:
             self.model_types = [self.model_type]
-        if self.aliases is not None:
-            _validate_unique_aliases(self.aliases)
         if self.price_tiers is not None:
             _validate_price_tiers(self.price_tiers)
         return self
-
-
-class ModelAliasResponse(BaseModel):
-    id: int
-    alias: str
-    enabled: bool
 
 
 class ModelResponse(BaseModel):
@@ -523,7 +502,6 @@ class ModelResponse(BaseModel):
     cache_write_30m_price_per_million: Decimal | None = None
     cache_write_12h_price_per_million: Decimal | None = None
     enabled: bool
-    aliases: list[ModelAliasResponse]
     routing_strategy: RoutingStrategy
     created_at: UtcDatetime
     updated_at: UtcDatetime
@@ -550,7 +528,6 @@ class UserModelResponse(BaseModel):
     cache_write_12h_price_per_million: Decimal
     price_multiplier: Decimal
     enabled: bool
-    aliases: list[ModelAliasResponse]
     routing_strategy: RoutingStrategy
     created_at: UtcDatetime
     updated_at: UtcDatetime
@@ -662,16 +639,6 @@ class ModelRouteResponse(BaseModel):
     disabled_until: UtcDatetime | None
     last_error_code: str | None
     last_error_at: UtcDatetime | None
-
-
-def alias_values(aliases: list[AliasInput]) -> list[ModelAliasInput]:
-    return [ModelAliasInput(alias=alias) if isinstance(alias, str) else alias for alias in aliases]
-
-
-def _validate_unique_aliases(aliases: list[AliasInput]) -> None:
-    values = [alias if isinstance(alias, str) else alias.alias for alias in aliases]
-    if len(values) != len(set(values)):
-        raise ValueError("model aliases must be unique")
 
 
 def _validate_price_tiers(tiers: list[ModelPriceTierInput]) -> None:

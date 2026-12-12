@@ -138,7 +138,6 @@ async def create_public_model_for_provider_model(
         loaded_model = await session.scalar(
             select(Model)
             .options(
-                selectinload(Model.aliases),
                 selectinload(Model.price_tiers),
                 selectinload(Model.time_price_rules),
             )

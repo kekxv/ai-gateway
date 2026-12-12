@@ -18,8 +18,6 @@ from ai_gateway.billing.pricing import (
     CACHE_WRITE_30M_INPUT_MULTIPLIER,
 )
 from ai_gateway.catalog.schemas import (
-    ModelAliasInput,
-    ModelAliasResponse,
     ModelCreate,
     ModelPriceTierInput,
     ModelPriceTierResponse,
@@ -33,13 +31,11 @@ from ai_gateway.catalog.schemas import (
     PublicModelPriceTierResponse,
     RoutingStrategy,
     UserModelResponse,
-    alias_values,
 )
 from ai_gateway.core.enums import RouteRuntimeState, RouteSource
 from ai_gateway.db.models import (
     ApiKeyModel,
     Model,
-    ModelAlias,
     ModelPriceTier,
     ModelRoute,
     ModelTimePriceRule,
@@ -61,7 +57,6 @@ CurrentUser = Annotated[User, Depends(current_user)]
 
 @models_router.post("", response_model=ModelResponse, status_code=status.HTTP_201_CREATED)
 async def create_model(payload: ModelCreate, session: Session, _: AdminUser) -> ModelResponse:
-    aliases = alias_values(payload.aliases)
     await _validate_catalog_names(
         session,
         model_id=None,
@@ -85,7 +80,6 @@ async def create_model(payload: ModelCreate, session: Session, _: AdminUser) -> 
         enabled=payload.enabled,
         routing_strategy=payload.routing_strategy,
         price_multiplier=payload.price_multiplier,
-        aliases=[ModelAlias(alias=item.alias, enabled=item.enabled) for item in aliases],
         price_tiers=[_new_price_tier(item) for item in payload.price_tiers],
         time_price_rules=[_new_time_price_rule(item) for item in payload.time_price_rules],
     )
@@ -109,7 +103,6 @@ async def list_models(session: Session, _: AdminUser) -> list[ModelResponse]:
         await session.scalars(
             select(Model)
             .options(
-                selectinload(Model.aliases),
                 selectinload(Model.price_tiers),
                 selectinload(Model.time_price_rules),
             )
@@ -126,7 +119,6 @@ async def list_available_models(session: Session, _: CurrentUser) -> list[UserMo
             select(Model)
             .where(Model.enabled.is_(True))
             .options(
-                selectinload(Model.aliases),
                 selectinload(Model.price_tiers),
                 selectinload(Model.time_price_rules),
             )
@@ -173,7 +165,6 @@ async def update_model(
     admin: AdminUser,
 ) -> ModelResponse:
     model = await _get_model(session, model_id)
-    aliases = alias_values(payload.aliases) if payload.aliases is not None else None
     await _validate_catalog_names(
         session,
         model_id=model.id,
@@ -227,8 +218,6 @@ async def update_model(
             _sync_legacy_prices(model, payload.price_tiers[0])
     if payload.time_price_rules is not None:
         model.time_price_rules = [_new_time_price_rule(item) for item in payload.time_price_rules]
-    if aliases is not None:
-        _replace_aliases(model, aliases)
     try:
         await session.flush()
         await session.refresh(model, attribute_names=["updated_at"])
@@ -258,7 +247,6 @@ async def delete_model(model_id: int, session: Session, _: AdminUser) -> Respons
         )
     await session.execute(delete(ApiKeyModel).where(ApiKeyModel.model_id == model_id))
     await session.execute(delete(ModelRoute).where(ModelRoute.model_id == model_id))
-    await session.execute(delete(ModelAlias).where(ModelAlias.model_id == model_id))
     await session.execute(delete(Model).where(Model.id == model_id))
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -407,7 +395,6 @@ async def _get_model(session: AsyncSession, model_id: int) -> Model:
         select(Model)
         .where(Model.id == model_id)
         .options(
-            selectinload(Model.aliases),
             selectinload(Model.price_tiers),
             selectinload(Model.time_price_rules),
         )
@@ -464,23 +451,7 @@ async def _validate_route_relations(
         )
 
 
-def _replace_aliases(model: Model, aliases: list[ModelAliasInput]) -> None:
-    existing = {item.alias: item for item in model.aliases}
-    replacements: list[ModelAlias] = []
-    for payload in aliases:
-        alias = existing.get(payload.alias)
-        if alias is None:
-            alias = ModelAlias(alias=payload.alias)
-        alias.enabled = payload.enabled
-        replacements.append(alias)
-    model.aliases = replacements
-
-
-def _model_response(model: Model, *, enabled_aliases_only: bool = False) -> ModelResponse:
-    aliases = sorted(
-        (alias for alias in model.aliases if alias.enabled or not enabled_aliases_only),
-        key=lambda item: item.id,
-    )
+def _model_response(model: Model) -> ModelResponse:
     return ModelResponse(
         id=model.id,
         canonical_name=model.canonical_name,
@@ -498,10 +469,6 @@ def _model_response(model: Model, *, enabled_aliases_only: bool = False) -> Mode
         cache_write_30m_price_per_million=model.cache_write_30m_price_per_million,
         cache_write_12h_price_per_million=model.cache_write_12h_price_per_million,
         enabled=model.enabled,
-        aliases=[
-            ModelAliasResponse(id=alias.id, alias=alias.alias, enabled=alias.enabled)
-            for alias in aliases
-        ],
         routing_strategy=cast(RoutingStrategy, model.routing_strategy),
         created_at=model.created_at,
         updated_at=model.updated_at,
@@ -543,7 +510,6 @@ def _user_model_response(
     *,
     provider_multipliers: list[Decimal],
 ) -> UserModelResponse:
-    aliases = sorted((alias for alias in model.aliases if alias.enabled), key=lambda item: item.id)
     configured_tiers: list[Model | ModelPriceTier] = (
         list(_ordered_price_tiers(model.price_tiers)) if model.price_tiers else [model]
     )
@@ -619,10 +585,6 @@ def _user_model_response(
         ),
         price_multiplier=Decimal("1"),
         enabled=model.enabled,
-        aliases=[
-            ModelAliasResponse(id=alias.id, alias=alias.alias, enabled=alias.enabled)
-            for alias in aliases
-        ],
         routing_strategy=cast(RoutingStrategy, model.routing_strategy),
         created_at=model.created_at,
         updated_at=model.updated_at,
@@ -698,7 +660,7 @@ def _raise_model_conflict() -> NoReturn:
     raise_auth_error(
         status.HTTP_409_CONFLICT,
         "model_conflict",
-        "Canonical model names must be unique; aliases must be unique within each model",
+        "Canonical model names must be unique",
     )
 
 

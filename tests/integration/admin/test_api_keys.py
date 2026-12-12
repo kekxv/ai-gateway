@@ -383,3 +383,47 @@ def _protected_app(session: AsyncSession) -> FastAPI:
         return {"api_key_id": principal.api_key_id}
 
     return app
+
+
+async def test_rotating_a_converted_model_key_preserves_provider_limits(
+    admin_client: AsyncClient,
+    regular_user_record: User,
+    session: AsyncSession,
+    catalog_records: tuple[Provider, Provider, Model, Model],
+) -> None:
+    from ai_gateway.auth.api_key import authorize_scope
+    from ai_gateway.db.models import ApiKeyModelProviderScope
+
+    provider, other_provider, model, _ = await persist_catalog(session, catalog_records)
+    created = await create_key(
+        admin_client,
+        user_id=regular_user_record.id,
+        scope="models",
+        model_ids=[model.id],
+    )
+    session.add(
+        ApiKeyModelProviderScope(
+            api_key_id=created["id"], model_id=model.id, provider_id=provider.id
+        )
+    )
+    await session.flush()
+    rotated = await admin_client.post(f"/admin/api-keys/{created['id']}/rotate")
+    assert rotated.status_code == 201, rotated.text
+    principal = await authenticate_api_key(rotated.json()["key"], session)
+    assert authorize_scope(principal, model_id=model.id, provider_id=provider.id)
+    assert not authorize_scope(principal, model_id=model.id, provider_id=other_provider.id)
+
+    # A name edit retains the migration constraint; explicit reauthorization clears it.
+    replacement_id = rotated.json()["id"]
+    renamed = await admin_client.patch(
+        f"/admin/api-keys/{replacement_id}", json={"name": "renamed"}
+    )
+    assert renamed.status_code == 200, renamed.text
+    principal = await authenticate_api_key(rotated.json()["key"], session)
+    assert not authorize_scope(principal, model_id=model.id, provider_id=other_provider.id)
+    updated = await admin_client.patch(
+        f"/admin/api-keys/{replacement_id}", json={"model_ids": [model.id]}
+    )
+    assert updated.status_code == 200, updated.text
+    principal = await authenticate_api_key(rotated.json()["key"], session)
+    assert authorize_scope(principal, model_id=model.id, provider_id=other_provider.id)

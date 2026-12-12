@@ -40,7 +40,6 @@ from ai_gateway.db.models import (
     ApiKey,
     LedgerEntry,
     Model,
-    ModelAlias,
     ModelRoute,
     Provider,
     ProviderProtocol,
@@ -194,8 +193,6 @@ async def test_mysql_backed_failover_uses_each_route_once_and_audits_attempt_ord
             input_price_per_million=Decimal("0.1"),
             output_price_per_million=Decimal("0.2"),
         )
-        alias = ModelAlias(alias=f"alias-{suffix}")
-        model.aliases.append(alias)
         encrypted = encrypt_secret(
             orjson.dumps({"api_key": "provider-secret"}).decode(),
             settings=settings,
@@ -230,7 +227,7 @@ async def test_mysql_backed_failover_uses_each_route_once_and_audits_attempt_ord
         await setup.commit()
         first_route_id = first_route.id
         second_route_id = second_route.id
-        alias_name = alias.alias
+        model_name = model.canonical_name
 
     seen_models: list[str] = []
 
@@ -278,7 +275,7 @@ async def test_mysql_backed_failover_uses_each_route_once_and_audits_attempt_ord
             response = await client.post(
                 "/v1/chat/completions",
                 json={
-                    "model": alias_name,
+                    "model": model_name,
                     "messages": [{"role": "user", "content": "hello"}],
                     "max_tokens": 8,
                 },
@@ -446,8 +443,6 @@ async def test_pre_reservation_failure_releases_selected_half_open_probe(
             input_price_per_million=Decimal("1"),
             output_price_per_million=Decimal("2"),
         )
-        alias = ModelAlias(alias=f"setup-failure-alias-{suffix}")
-        model.aliases.append(alias)
         provider = Provider(
             name=f"setup-failure-provider-{suffix}",
             credential_encrypted=encrypt_secret("{}", settings=settings),
@@ -471,7 +466,7 @@ async def test_pre_reservation_failure_releases_selected_half_open_probe(
         setup.add_all([user, protocol, route])
         await setup.commit()
         route_id = route.id
-        alias_name = alias.alias
+        model_name = model.canonical_name
 
     setup_failure: BaseException
     if failure_stage == "token_estimate_cancellation":
@@ -509,7 +504,7 @@ async def test_pre_reservation_failure_releases_selected_half_open_probe(
             router_factory=lambda session: Router(session),
         )
         with pytest.raises(type(setup_failure)) as captured:
-            await service.handle(gateway_request(raw_key, alias_name), Protocol.OPENAI)
+            await service.handle(gateway_request(raw_key, model_name), Protocol.OPENAI)
     await upstream_client.aclose()
 
     assert captured.value is setup_failure
@@ -562,8 +557,6 @@ async def test_retry_selected_half_open_probe_is_released_when_cancelled(
             input_price_per_million=Decimal("1"),
             output_price_per_million=Decimal("2"),
         )
-        alias = ModelAlias(alias=f"retry-half-open-alias-{suffix}")
-        model.aliases.append(alias)
         first_provider = Provider(
             name=f"retry-half-open-first-{suffix}",
             credential_encrypted=encrypt_secret("{}", settings=settings),
@@ -609,7 +602,7 @@ async def test_retry_selected_half_open_probe_is_released_when_cancelled(
         )
         await setup.commit()
         retry_route_id = retry_route.id
-        alias_name = alias.alias
+        model_name = model.canonical_name
         initial_candidate = RouteCandidate(
             route_id=first_route.id,
             model_id=model.id,
@@ -708,7 +701,7 @@ async def test_retry_selected_half_open_probe_is_released_when_cancelled(
             await service.handle(
                 gateway_request(
                     raw_key,
-                    alias_name,
+                    model_name,
                     stream=cancellation_stage == "stream_prefetch",
                 ),
                 Protocol.OPENAI,
@@ -778,8 +771,6 @@ async def test_cancellation_after_reservation_is_shielded_and_terminal(
             input_price_per_million=Decimal("1000"),
             output_price_per_million=Decimal("1000"),
         )
-        alias = ModelAlias(alias=f"cancel-alias-{suffix}")
-        model.aliases.append(alias)
         provider = Provider(
             name=f"cancel-provider-{suffix}",
             credential_encrypted=encrypt_secret(
@@ -804,7 +795,7 @@ async def test_cancellation_after_reservation_is_shielded_and_terminal(
         await setup.commit()
         user_id = user.id
         account_id = user.account.id
-        alias_name = alias.alias
+        model_name = model.canonical_name
         route = RouteCandidate(
             route_id=model_route.id,
             model_id=model.id,
@@ -856,7 +847,7 @@ async def test_cancellation_after_reservation_is_shielded_and_terminal(
         )
         if stage == "task_cancel_route_selection":
             task = asyncio.create_task(
-                service.handle(gateway_request(raw_key, alias_name), Protocol.OPENAI)
+                service.handle(gateway_request(raw_key, model_name), Protocol.OPENAI)
             )
             await stage_router.entered.wait()
             task.cancel()
@@ -864,7 +855,7 @@ async def test_cancellation_after_reservation_is_shielded_and_terminal(
                 await task
         else:
             with pytest.raises(asyncio.CancelledError) as cancellation:
-                await service.handle(gateway_request(raw_key, alias_name), Protocol.OPENAI)
+                await service.handle(gateway_request(raw_key, model_name), Protocol.OPENAI)
             if stage == "settlement_post_commit":
                 assert cancellation.value is stage_billing.post_commit_cancellation
     await upstream_client.aclose()

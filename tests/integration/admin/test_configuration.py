@@ -19,7 +19,6 @@ from ai_gateway.core.enums import (
 from ai_gateway.core.security import decrypt_secret, encrypt_secret
 from ai_gateway.db.models import (
     Model,
-    ModelAlias,
     ModelRoute,
     Provider,
     ProviderModel,
@@ -81,10 +80,6 @@ async def test_admin_exports_deterministic_redacted_catalog_bundle(
         price_multiplier=Decimal("1.50"),
         enabled=False,
         routing_strategy="weighted_random",
-        aliases=[
-            ModelAlias(alias="model-a-enabled", enabled=True),
-            ModelAlias(alias="model-a-disabled", enabled=False),
-        ],
     )
     model_z = Model(canonical_name="model-z", display_name="Model Z")
     internal_model = ProviderModel(
@@ -193,10 +188,6 @@ async def test_admin_exports_deterministic_redacted_catalog_bundle(
                 "price_multiplier": 1.5,
                 "enabled": False,
                 "routing_strategy": "weighted_random",
-                "aliases": [
-                    {"alias": "model-a-disabled", "enabled": False},
-                    {"alias": "model-a-enabled", "enabled": True},
-                ],
                 "routes": [
                     {
                         "provider": "provider-a",
@@ -222,7 +213,6 @@ async def test_admin_exports_deterministic_redacted_catalog_bundle(
                 "price_multiplier": 1.0,
                 "enabled": True,
                 "routing_strategy": "weighted_random",
-                "aliases": [],
                 "routes": [],
                 "price_tiers": [],
                 "time_price_rules": [],
@@ -371,10 +361,6 @@ def _import_bundle(
                 "price_multiplier": model_multiplier,
                 "enabled": model_enabled,
                 "routing_strategy": "weighted_random",
-                "aliases": [
-                    {"alias": "import-enabled", "enabled": True},
-                    {"alias": "import-disabled", "enabled": False},
-                ],
                 "routes": [
                     {
                         "provider": "import-provider",
@@ -412,7 +398,7 @@ async def test_admin_import_creates_catalog_resources_and_redacted_secrets_use_e
     model = await session.scalar(
         select(Model)
         .where(Model.canonical_name == "import-model")
-        .options(selectinload(Model.aliases), selectinload(Model.routes))
+        .options(selectinload(Model.routes))
     )
     assert provider is not None
     assert decrypt_secret(provider.credential_encrypted, settings=admin_settings) == "{}"
@@ -431,10 +417,6 @@ async def test_admin_import_creates_catalog_resources_and_redacted_secrets_use_e
     assert model.cache_read_price_per_million == Decimal("0.03000000")
     assert model.cache_write_price_per_million == Decimal("0.04000000")
     assert model.price_multiplier == Decimal("1.50")
-    assert {(alias.alias, alias.enabled) for alias in model.aliases} == {
-        ("import-enabled", True),
-        ("import-disabled", False),
-    }
     assert len(model.routes) == 1
     route = model.routes[0]
     assert route.provider_model_id is not None
@@ -531,7 +513,7 @@ async def test_admin_import_merges_without_duplicates_and_preserves_redacted_exi
     }
     await session.refresh(provider)
     await session.refresh(protocol)
-    await session.refresh(model, attribute_names=["aliases", "routes"])
+    await session.refresh(model, attribute_names=["routes"])
     await session.refresh(route)
     assert provider.credential_encrypted == credential_before
     assert protocol.extra_headers_encrypted == headers_before
@@ -551,7 +533,6 @@ async def test_admin_import_merges_without_duplicates_and_preserves_redacted_exi
     assert model.cache_read_price_per_million == Decimal("0.13000000")
     assert model.cache_write_price_per_million == Decimal("0.14000000")
     assert model.price_multiplier == Decimal("2.50")
-    assert len(model.aliases) == 2
     assert len(model.routes) == 1
     assert route.upstream_model == "updated-upstream-model"
     assert route.weight == 777
@@ -659,46 +640,6 @@ async def test_admin_import_claims_discovered_route_and_preserves_health_through
     assert route.last_error_at == last_error_at
 
 
-async def test_admin_import_allows_an_alias_shared_with_an_existing_model(
-    admin_client: AsyncClient,
-    admin_settings,
-    session: AsyncSession,
-) -> None:
-    session.add(
-        Model(
-            canonical_name="existing-shared-alias-model",
-            display_name="Existing Model",
-            aliases=[ModelAlias(alias="globally-taken-alias")],
-        )
-    )
-    await session.flush()
-    bundle = _import_bundle(credential={"api_key": "must-not-persist"})
-    bundle["models"] = [
-        {
-            "canonical_name": "new-shared-alias-model",
-            "display_name": "New Shared Alias Model",
-            "aliases": [{"alias": "globally-taken-alias", "enabled": True}],
-            "routes": [],
-        }
-    ]
-
-    response = await admin_client.post("/admin/configuration/import", json=bundle)
-
-    assert response.status_code == 200, response.text
-    assert response.json()["models_created"] == 1
-    existing = await session.scalar(
-        select(Model).where(Model.canonical_name == "existing-shared-alias-model")
-    )
-    imported = await session.scalar(
-        select(Model)
-        .where(Model.canonical_name == "new-shared-alias-model")
-        .options(selectinload(Model.aliases))
-    )
-    assert existing is not None
-    assert imported is not None
-    assert [alias.alias for alias in imported.aliases] == ["globally-taken-alias"]
-
-
 async def test_admin_import_rejects_invalid_bundle_and_dangling_route_references(
     admin_client: AsyncClient,
 ) -> None:
@@ -736,59 +677,6 @@ async def test_admin_import_rejects_invalid_bundle_and_dangling_route_references
     assert invalid_format.status_code == 422
     assert invalid_version.status_code == 422
     assert dangling_route.status_code == 422
-
-
-async def test_admin_import_allows_alias_that_matches_existing_canonical_name(
-    admin_client: AsyncClient,
-    session: AsyncSession,
-) -> None:
-    session.add(Model(canonical_name="canonical-alias-collision", display_name="Existing"))
-    await session.flush()
-    bundle = _import_bundle()
-    bundle["models"] = [
-        {
-            "canonical_name": "new-collision-model",
-            "display_name": "New Collision Model",
-            "aliases": [{"alias": "canonical-alias-collision", "enabled": True}],
-            "routes": [],
-        }
-    ]
-
-    response = await admin_client.post("/admin/configuration/import", json=bundle)
-
-    assert response.status_code == 200, response.text
-    imported = await session.scalar(
-        select(Model)
-        .where(Model.canonical_name == "new-collision-model")
-        .options(selectinload(Model.aliases))
-    )
-    assert imported is not None
-    assert [alias.alias for alias in imported.aliases] == ["canonical-alias-collision"]
-
-
-async def test_admin_import_allows_aliases_matching_canonical_names_in_same_bundle(
-    admin_client: AsyncClient,
-) -> None:
-    bundle = _import_bundle()
-    bundle["models"] = [
-        {
-            "canonical_name": "bundle-shared-selector",
-            "display_name": "Bundle Canonical Target",
-            "aliases": [{"alias": "bundle-shared-selector", "enabled": True}],
-            "routes": [],
-        },
-        {
-            "canonical_name": "bundle-alias-target",
-            "display_name": "Bundle Alias Target",
-            "aliases": [{"alias": "bundle-shared-selector", "enabled": True}],
-            "routes": [],
-        },
-    ]
-
-    response = await admin_client.post("/admin/configuration/import", json=bundle)
-
-    assert response.status_code == 200, response.text
-    assert response.json()["models_created"] == 2
 
 
 async def test_catalog_export_and_import_preserve_max_precision_prices(
@@ -835,7 +723,7 @@ async def test_admin_import_requires_explicit_format_and_version(
     assert response.status_code == 422
 
 
-async def test_admin_import_rejects_duplicate_aliases_for_one_model(
+async def test_admin_import_rejects_obsolete_alias_field(
     admin_client: AsyncClient,
 ) -> None:
     response = await admin_client.post(
@@ -858,7 +746,10 @@ async def test_admin_import_rejects_duplicate_aliases_for_one_model(
     )
 
     assert response.status_code == 422
-    assert response.json()["detail"]["code"] == "catalog_import_invalid"
+    assert any(
+        error["loc"][-1] == "aliases" and error["type"] == "extra_forbidden"
+        for error in response.json()["detail"]
+    )
 
 
 async def test_catalog_export_and_import_round_trip_balance_configuration(

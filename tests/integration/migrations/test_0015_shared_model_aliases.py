@@ -2,6 +2,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 import pytest
+import pytest_asyncio
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import Connection, text
@@ -28,6 +29,22 @@ def _downgrade_from_0015(connection: Connection) -> None:
     spec.loader.exec_module(migration)
     migration.op = Operations(MigrationContext.configure(connection))
     migration.downgrade()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def legacy_alias_table(test_engine: AsyncEngine):
+    async with test_engine.begin() as connection:
+        await connection.execute(
+            text(
+                "CREATE TABLE model_aliases (id INT AUTO_INCREMENT PRIMARY KEY, "
+                "model_id INT NOT NULL, alias VARCHAR(255) NOT NULL, enabled BOOLEAN DEFAULT 1, "
+                "UNIQUE KEY uq_model_aliases_model_alias (model_id, alias), "
+                "KEY ix_model_aliases_alias (alias))"
+            )
+        )
+    yield
+    async with test_engine.begin() as connection:
+        await connection.execute(text("DROP TABLE model_aliases"))
 
 
 async def test_migration_0015_allows_a_shared_alias_after_upgrade(

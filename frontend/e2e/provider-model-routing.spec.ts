@@ -80,7 +80,7 @@ test('console configuration selects, weights, disables and affinity-routes two m
   const providerAName = `route-a-${suffix}`
   const providerBName = `route-b-${suffix}`
   const publicModelName = `public-route-${suffix}`
-  const publicAlias = `alias-route-${suffix}`
+  const publicAlias = publicModelName
   const userEmail = `route-user-${suffix}@example.test`
   const keyName = `route-key-${suffix}`
   let oneTimeKey = ''
@@ -117,10 +117,8 @@ test('console configuration selects, weights, disables and affinity-routes two m
     await page.getByTestId('model-display-name').fill(`Public ${suffix}`)
     await page.getByTestId('model-input-price').fill('1')
     await page.getByTestId('model-output-price').fill('2')
-    await page.getByTestId('add-model-alias').click()
-    await page.getByTestId('model-alias-0').fill(publicAlias)
     await page.getByTestId('model-submit').click()
-    await expect(page.getByTestId('model-notice')).toContainText('模型已创建')
+    await expect(page.locator('.el-message').last()).toContainText('模型已创建')
     await page.getByTestId('model-search').fill(publicAlias)
     const modelCard = page.locator('[data-test^="model-card-"]').filter({ hasText: publicModelName })
     const modelId = await idFromDataTest(modelCard.locator('[data-test^="edit-model-"]'), 'edit-model-')
@@ -130,7 +128,7 @@ test('console configuration selects, weights, disables and affinity-routes two m
     await page.getByTestId('route-provider-model').selectOption({ label: 'provider-a-native (provider-a-native)' })
     await page.getByTestId('route-weight').locator('input').fill('275')
     await page.getByTestId('route-submit').click()
-    await expect(page.getByTestId('route-notice')).toContainText('模型路由已创建')
+    await expect(page.locator('.el-message').last()).toContainText('模型路由已创建')
     await modelCard.getByRole('button', { name: /模型路由/ }).click()
     const routeAItem = modelCard.locator('[data-test^="route-item-"]').filter({ hasText: 'provider-a-native' })
     const routeAId = await idFromDataTest(routeAItem, 'route-item-')
@@ -184,7 +182,7 @@ test('console configuration selects, weights, disables and affinity-routes two m
     await page.getByTestId('route-provider-model').selectOption({ label: 'provider-b-native (provider-b-native)' })
     await page.getByTestId('route-weight').locator('input').fill('100')
     await page.getByTestId('route-submit').click()
-    await expect(page.getByTestId('route-notice')).toContainText('模型路由已创建')
+    await expect(page.locator('.el-message').last()).toContainText('模型路由已创建')
     await modelCard.getByRole('button', { name: /模型路由/ }).click()
     const routeBItem = modelCard.locator('[data-test^="route-item-"]').filter({ hasText: 'provider-b-native' })
     const routeBId = await idFromDataTest(routeBItem, 'route-item-')
@@ -197,13 +195,13 @@ test('console configuration selects, weights, disables and affinity-routes two m
     await routeAItem.getByRole('button', { name: '编辑路由 provider-a-native' }).click()
     await page.getByTestId('route-enabled').click()
     await page.getByTestId('route-submit').click()
-    await expect(page.getByTestId('route-notice')).toContainText('模型路由已保存')
+    await expect(page.locator('.el-message').last()).toContainText('模型路由已保存')
     expect(await sendMessage(requestIds[2] ?? '')).toBe('served by provider B')
 
     await modelCard.getByRole('button', { name: '编辑路由 provider-a-native' }).click()
     await page.getByTestId('route-enabled').click()
     await page.getByTestId('route-submit').click()
-    await expect(page.getByTestId('route-notice')).toContainText('模型路由已保存')
+    await expect(page.locator('.el-message').last()).toContainText('模型路由已保存')
     expect(await sendMessage(requestIds[3] ?? '')).toBe('served by provider B')
 
     expect(mockA.requests).toHaveLength(2)

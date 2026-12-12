@@ -28,143 +28,30 @@ async def test_admin_model_category_round_trip(admin_client: AsyncClient) -> Non
 
 
 @pytest.mark.asyncio
-async def test_admin_models_can_share_an_alias(admin_client: AsyncClient) -> None:
-    """A shared alias must be assignable to more than one model."""
-    model_a = await admin_client.post(
-        "/admin/models",
-        json={
-            "canonical_name": "shared-alias-model-a",
-            "display_name": "Shared Alias Model A",
-            "aliases": [{"alias": "shared-chat", "enabled": True}],
-        },
-    )
-    model_b = await admin_client.post(
-        "/admin/models",
-        json={
-            "canonical_name": "shared-alias-model-b",
-            "display_name": "Shared Alias Model B",
-            "aliases": [{"alias": "shared-chat", "enabled": True}],
-        },
-    )
-
-    assert model_a.status_code == 201, model_a.text
-    assert model_b.status_code == 201, model_b.text
-
-
-@pytest.mark.asyncio
-async def test_admin_model_conflict_describes_shared_alias_rules(
+async def test_model_api_rejects_aliases_and_omits_them_from_responses(
     admin_client: AsyncClient,
 ) -> None:
-    response = await admin_client.post(
+    rejected = await admin_client.post(
         "/admin/models",
         json={
-            "canonical_name": "per-model-alias-conflict",
-            "display_name": "Per-model Alias Conflict",
-            "aliases": [
-                {"alias": "duplicate-case-alias", "enabled": True},
-                {"alias": "DUPLICATE-CASE-ALIAS", "enabled": True},
-            ],
+            "canonical_name": "alias-removed-api",
+            "display_name": "No aliases",
+            "aliases": ["legacy-name"],
         },
     )
+    assert rejected.status_code == 422
 
-    assert response.status_code == 409
-    assert response.json()["detail"] == {
-        "code": "model_conflict",
-        "message": (
-            "Canonical model names must be unique; aliases must be unique within each model"
-        ),
-    }
-
-
-@pytest.mark.asyncio
-async def test_admin_model_canonical_name_may_match_an_existing_alias(
-    admin_client: AsyncClient,
-) -> None:
-    """A canonical model joins the weighted selector already exposed by an alias."""
-    alias_owner = await admin_client.post(
-        "/admin/models",
-        json={
-            "canonical_name": "canonical-conflict-owner",
-            "display_name": "Canonical Conflict Owner",
-            "aliases": [{"alias": "canonical-conflict", "enabled": True}],
-        },
-    )
-    matching_model = await admin_client.post(
-        "/admin/models",
-        json={
-            "canonical_name": "canonical-conflict",
-            "display_name": "Matching Canonical Model",
-        },
-    )
-
-    assert alias_owner.status_code == 201, alias_owner.text
-    assert matching_model.status_code == 201, matching_model.text
-
-
-@pytest.mark.asyncio
-async def test_admin_model_alias_may_match_an_existing_canonical_name(
-    admin_client: AsyncClient,
-) -> None:
-    canonical_owner = await admin_client.post(
-        "/admin/models",
-        json={
-            "canonical_name": "existing-canonical-selector",
-            "display_name": "Existing Canonical Selector",
-        },
-    )
-    alias_target = await admin_client.post(
-        "/admin/models",
-        json={
-            "canonical_name": "canonical-alias-target",
-            "display_name": "Canonical Alias Target",
-            "aliases": [{"alias": "existing-canonical-selector", "enabled": True}],
-        },
-    )
-
-    assert canonical_owner.status_code == 201, canonical_owner.text
-    assert alias_target.status_code == 201, alias_target.text
-
-
-@pytest.mark.asyncio
-async def test_admin_model_may_use_its_canonical_name_as_an_alias(
-    admin_client: AsyncClient,
-) -> None:
     created = await admin_client.post(
         "/admin/models",
-        json={
-            "canonical_name": "self-alias-model",
-            "display_name": "Self Alias Model",
-            "aliases": [{"alias": "self-alias-model", "enabled": True}],
-        },
-    )
-
-    assert created.status_code == 201, created.text
-    assert [alias["alias"] for alias in created.json()["aliases"]] == ["self-alias-model"]
-
-
-@pytest.mark.asyncio
-async def test_admin_model_update_may_promote_its_previous_alias_to_canonical_name(
-    admin_client: AsyncClient,
-) -> None:
-    """Renaming a model to one of its aliases preserves that alias."""
-    created = await admin_client.post(
-        "/admin/models",
-        json={
-            "canonical_name": "alias-promotion-owner",
-            "display_name": "Alias Promotion Owner",
-            "aliases": [{"alias": "alias-promotion-target", "enabled": True}],
-        },
+        json={"canonical_name": "canonical-only-api", "display_name": "Canonical only"},
     )
     assert created.status_code == 201, created.text
-
+    assert "aliases" not in created.json()
     updated = await admin_client.patch(
         f"/admin/models/{created.json()['id']}",
-        json={"canonical_name": "alias-promotion-target"},
+        json={"aliases": ["another-legacy-name"]},
     )
-
-    assert updated.status_code == 200, updated.text
-    assert updated.json()["canonical_name"] == "alias-promotion-target"
-    assert [alias["alias"] for alias in updated.json()["aliases"]] == ["alias-promotion-target"]
+    assert updated.status_code == 422
 
 
 @pytest.mark.asyncio

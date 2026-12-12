@@ -56,7 +56,7 @@ test('all supported OpenAI and Claude APIs reach configured upstream including s
     expect(pm.status()).toBe(201)
     const providerModel = await pm.json() as { id: number }
     const publicModel = await page.request.post('/admin/models', { headers: adminHeaders, data: {
-      canonical_name: `protocol-public-${suffix}`, display_name: `Protocol ${suffix}`, aliases: [alias], input_price_per_million: '1', output_price_per_million: '2',
+      canonical_name: alias, display_name: `Protocol ${suffix}`, input_price_per_million: '1', output_price_per_million: '2',
     } })
     expect(publicModel.status(), await publicModel.text()).toBe(201)
     const model = await publicModel.json() as { id: number }

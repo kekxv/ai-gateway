@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai_gateway.core.errors import GatewayError
-from ai_gateway.db.models import Model, ModelAlias
+from ai_gateway.db.models import Model
 
 from .schemas import ResolvedModel
 
@@ -23,31 +23,19 @@ class CatalogRepository:
         self._session = session
 
     async def resolve_model(self, name: str) -> ResolvedModel:
-        models = (
-            await self._session.scalars(
-                select(Model)
-                .outerjoin(ModelAlias)
-                .where(
-                    Model.enabled.is_(True),
-                    or_(
-                        Model.canonical_name == name,
-                        and_(
-                            ModelAlias.alias == name,
-                            ModelAlias.enabled.is_(True),
-                        ),
-                    ),
-                )
-                .distinct()
-                .order_by(Model.id)
+        model = await self._session.scalar(
+            select(Model).where(
+                Model.enabled.is_(True),
+                Model.canonical_name == name,
             )
-        ).all()
-        if not models:
+        )
+        if model is None:
             raise ModelNotFound(name)
         return ResolvedModel(
-            model_id=models[0].id,
+            model_id=model.id,
             requested_name=name,
-            canonical_name=models[0].canonical_name if len(models) == 1 else None,
-            model_ids=tuple(model.id for model in models),
+            canonical_name=model.canonical_name,
+            model_ids=(model.id,),
         )
 
 

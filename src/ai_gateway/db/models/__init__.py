@@ -2,7 +2,6 @@ from ai_gateway.db.models.audit import ConfigAuditLog, RequestLog, RequestLogDet
 from ai_gateway.db.models.billing import Account, LedgerEntry
 from ai_gateway.db.models.catalog import (
     Model,
-    ModelAlias,
     ModelPriceTier,
     ModelRoute,
     ModelTimePriceRule,
@@ -13,6 +12,7 @@ from ai_gateway.db.models.catalog import (
 from ai_gateway.db.models.identity import (
     ApiKey,
     ApiKeyModel,
+    ApiKeyModelProviderScope,
     ApiKeyProvider,
     AuthRateLimit,
     RefreshTokenUse,
@@ -25,12 +25,12 @@ __all__ = [
     "Account",
     "ApiKey",
     "ApiKeyModel",
+    "ApiKeyModelProviderScope",
     "ApiKeyProvider",
     "AuthRateLimit",
     "ConfigAuditLog",
     "LedgerEntry",
     "Model",
-    "ModelAlias",
     "ModelPriceTier",
     "ModelTimePriceRule",
     "ModelRoute",

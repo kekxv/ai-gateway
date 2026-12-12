@@ -9,7 +9,7 @@ records from its legacy route provider/upstream-name pairs.
 ## What a bundle contains
 
 The bundle contains provider names and settings, provider protocols, balance-query settings,
-provider models and their internal prices/points, canonical public models, aliases, public model
+provider models and their internal prices/points, canonical public models, public model
 prices and multipliers, and routes. References use stable names and protocol/base-URL pairs, not
 database IDs.
 
@@ -37,7 +37,7 @@ Import is transactional and merge-only:
 - Providers match by name, models by canonical name, provider protocols by provider name + protocol
   + base URL, and routes by model + provider protocol.
 - Matching resources are updated and missing matching resources are created. Existing providers,
-  protocols, models, aliases, and routes omitted from the bundle are never deleted.
+  protocols, models, and routes omitted from the bundle are never deleted.
 - A `null` provider credential or protocol `extra_headers` does not overwrite an existing stored
   secret. For a newly created resource, a `null` secret means no secret is configured.
 - Balance-query settings (upstream type, custom JSON mapping, automatic-sync flag, and interval) are
@@ -45,7 +45,7 @@ Import is transactional and merge-only:
   `?include_secrets=true`. A redacted bundle keeps the stored secret and, when it does not change
   the upstream type, the stored mapping as well. Changing the upstream type clears the stored
   mapping and the last balance snapshot, matching the provider editing API.
-- Validation or a name/alias/route conflict rejects the whole bundle; no partial merge is retained.
+- Validation or a name/route conflict rejects the whole bundle; no partial merge is retained.
 
 Treat any file produced with `include_secrets=true` as a credential. Store it only in approved
 encrypted storage, do not commit or attach it to tickets, restrict access while importing, and
@@ -104,13 +104,13 @@ Options:
 - `--output` is required. The file is written atomically with mode `0600`.
 
 The exporter follows the selected user's owned channels plus the associated provider/model graph,
-deduplicates aliases, and validates conflicts before writing anything. Legacy `anthropic`
+promotes legacy aliases to standalone public models, deduplicates their names, and validates conflicts before writing anything. Legacy `anthropic`
 protocols become `claude`; legacy token prices are converted to the current per-million-token
 units; missing cache prices default to zero; and missing provider/model multipliers default to
 `1.00`.
 
 Review the generated JSON before importing. In particular, verify provider names, base URLs,
-protocols, canonical model names, aliases, route weights, prices, and whether credentials are
+protocols, public model names, route weights, prices, and whether credentials are
 present as intended. Do not commit a secret-bearing bundle to source control.
 
 ### 3. Back up the destination catalog
@@ -139,15 +139,15 @@ curl --fail-with-body \
 
 Import runs in one transaction. Existing resources with the same stable identity are updated,
 missing resources are created, and resources omitted from the bundle are not deleted. Any
-validation, alias, provider, protocol, or route conflict rejects the entire import.
+validation, model, provider, protocol, or route conflict rejects the entire import.
 
 ### 5. Verify and retire the migration file
 
 After import:
 
-1. Confirm the expected providers, protocols, models, aliases, prices, multipliers, and routes in
+1. Confirm the expected providers, protocols, public models, prices, multipliers, and routes in
    the console.
-2. Send a request using at least one migrated alias and confirm the selected route rewrites it to
+2. Send a request using at least one public model converted from a legacy alias and confirm the selected route rewrites it to
    the configured upstream model.
 3. Review the request log and billing result for the smoke-test request.
 4. Securely remove the JSON file if it contains credentials, or move it to approved encrypted
@@ -168,3 +168,14 @@ Do not use this migration as a way to isolate one user's catalog in the current 
 价格同步 `ProviderModelPriceSyncResult.rows[*].provider_model_id` 是 `ProviderModel.id`，不是公共 `Model.id`。此前误命名的 `model_id` 字段已删除；客户端需改用新字段。同步内部价格不修改公共模型价格。
 
 独立价格比较页面为 `/console/model-price-comparison`（管理员），也可从模型列表或导航进入。公共售价区间使用 `Model` 基础价、分段、时段规则和对外倍率；内部价格只读取关联 `ProviderModel`，货币与积分分开比较，未配置显示“未配置”。公共模型编辑表单不配置内部成本，供应商模型表格不展示公共售价。
+
+
+### 0035：旧别名转换为独立公共模型
+
+运行 `alembic upgrade head` 至 `0035`。管理 API、目录导入导出和控制台不再提供 `aliases` 字段；携带该字段的旧 JSON 会返回校验错误，不会静默丢弃。对于含别名的旧目录备份，应先在旧版本恢复、执行数据库迁移，再重新导出。旧 SQLite 导出脚本会直接输出转换后的独立模型。
+
+迁移按数据库名称比较规则合并同名别名。已有同名公共模型保留其价格和已有路由；新建公共模型复制来源模型中 ID 最小者的基础价格、分段价格、时段价格及元数据。每个公共模型对同一供应商只保留一条路由；没有已有路由时，优先使用有效别名来源中 ID 最小的路由。原模型及原路由 ID、权重、健康状态和会话绑定保持不变，复制的路由使用新 ID。若同名公共模型已停用但存在有效旧别名，迁移会启用该公共模型。
+
+受模型范围限制的旧 API Key 会获得对应公共模型授权，并保留原来源供应商范围，避免合并路由后扩大供应商访问权限。轮换 Key 和仅修改名称会保留该限制；显式重新选择模型授权会清除迁移限制，按新授权生效。
+
+旧别名归档到 `model_aliases_archive`，移除其旧模型外键后允许删除源模型。降级可恢复原别名和同名公共模型原启用状态；若新模型或复制路由已有请求历史、新模型新增路由或新 Key 授权，或源模型已删除，降级会在修改数据前拒绝执行。上线后继续编辑目录时，请使用完整数据库备份作为回滚依据。

@@ -6,6 +6,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import cast
@@ -275,8 +276,8 @@ def _models(
         tuple(sorted(model_ids)),
     ).fetchall()
     aliases = _model_aliases(connection, tables, rows)
-    return [
-        {
+    entries = {
+        int(row["id"]): {
             "canonical_name": str(row["name"]),
             "display_name": str(row["name"]),
             "input_price_per_million": _legacy_price(row["inputTokenPrice"]),
@@ -286,11 +287,32 @@ def _models(
             "price_multiplier": "1.00",
             "enabled": True,
             "routing_strategy": "weighted_random",
-            "aliases": aliases.get(int(row["id"]), []),
             "routes": _routes(connection, tables, row, providers),
         }
         for row in rows
-    ]
+    }
+    targets = {str(model["canonical_name"]).casefold(): model for model in entries.values()}
+    for source_id in sorted(entries):
+        source = entries[source_id]
+        for alias in aliases.get(source_id, []):
+            name = str(alias["alias"]).strip()
+            if not name:
+                continue
+            target = targets.get(name.casefold())
+            if target is None:
+                target = deepcopy(source)
+                target["canonical_name"] = name
+                target["display_name"] = name
+                targets[name.casefold()] = target
+            elif target is not source:
+                routes = cast(list[dict[str, object]], target["routes"])
+                seen = {(r["provider"], r["protocol"], r["base_url"]) for r in routes}
+                for route in cast(list[dict[str, object]], source["routes"]):
+                    key = (route["provider"], route["protocol"], route["base_url"])
+                    if key not in seen:
+                        routes.append(deepcopy(route))
+                        seen.add(key)
+    return sorted(targets.values(), key=lambda model: str(model["canonical_name"]).casefold())
 
 
 def _legacy_price(value: object) -> str:
@@ -319,15 +341,6 @@ def _model_aliases(
     for model in models:
         if model["alias"]:
             aliases[int(model["id"])].add(str(model["alias"]))
-    canonical_names = {str(model["name"]): int(model["id"]) for model in models}
-    seen: dict[str, int] = {}
-    for model_id, model_aliases in aliases.items():
-        for alias in model_aliases:
-            if alias in canonical_names:
-                raise LegacyExportError(f"Alias conflict for {alias}")
-            owner = seen.setdefault(alias, model_id)
-            if owner != model_id:
-                raise LegacyExportError(f"Alias conflict for {alias}")
     return {
         model_id: [{"alias": alias, "enabled": True} for alias in sorted(model_aliases)]
         for model_id, model_aliases in aliases.items()

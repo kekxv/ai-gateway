@@ -21,7 +21,6 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.orm import selectinload
 
 from ai_gateway.admin.model_sync import (
     _apply_discovered_models,
@@ -35,7 +34,6 @@ from ai_gateway.db.models import (
     Account,
     ApiKey,
     Model,
-    ModelAlias,
     ModelRoute,
     Provider,
     ProviderModel,
@@ -289,16 +287,12 @@ async def test_scheduler_retains_only_advisory_lock_connection_during_discovery(
 
 
 @pytest.mark.asyncio
-async def test_sync_does_not_resolve_discovered_model_ids_through_aliases(
+async def test_sync_records_discovered_ids_without_creating_public_models(
     session: AsyncSession,
     sync_settings: Settings,
 ) -> None:
     provider = _provider(sync_settings, name="sync-idempotent")
-    alias_model = Model(
-        canonical_name="alias-target",
-        display_name="Alias Target",
-        aliases=[ModelAlias(alias="alias-native")],
-    )
+    unrelated_model = Model(canonical_name="unrelated-model", display_name="Unrelated")
     found_model = Model(canonical_name="native-found", display_name="Found")
     missing_model = Model(canonical_name="native-missing", display_name="Missing")
     manual_model = Model(canonical_name="manual-model", display_name="Manual")
@@ -324,7 +318,7 @@ async def test_sync_does_not_resolve_discovered_model_ids_through_aliases(
             ),
         ]
     )
-    session.add_all([provider, alias_model])
+    session.add_all([provider, unrelated_model])
     await session.flush()
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -359,11 +353,7 @@ async def test_sync_does_not_resolve_discovered_model_ids_through_aliases(
             settings=sync_settings,
         )
 
-    models = list(
-        await session.scalars(
-            select(Model).options(selectinload(Model.aliases)).order_by(Model.canonical_name)
-        )
-    )
+    models = list(await session.scalars(select(Model).order_by(Model.canonical_name)))
     routes = list(
         await session.scalars(
             select(ModelRoute)
@@ -392,7 +382,6 @@ async def test_sync_does_not_resolve_discovered_model_ids_through_aliases(
         "alias-native",
         "native-new",
     }
-    assert [alias.alias for alias in alias_model.aliases] == ["alias-native"]
     assert set(routes_by_model) == {"native-found", "native-missing", "manual-model"}
     assert routes_by_model["native-found"].upstream_model == "native-found"
     assert routes_by_model["native-found"].enabled is True

@@ -383,21 +383,6 @@ async function copyToClipboard(text: string, field: string): Promise<void> {
         <span class="label">模型倍率：</span>
         <ElTag type="warning" size="small">{{ parseFloat(String(model.price_multiplier ?? 1)).toFixed(2) }}x</ElTag>
       </div>
-      <div v-if="model.aliases.length > 0" class="aliases-section">
-        <div class="section-title">别名</div>
-        <div class="aliases-list">
-          <ElTag
-            v-for="alias in model.aliases"
-            :key="alias.id"
-            :type="alias.enabled ? 'primary' : 'info'"
-            effect="plain"
-            size="small"
-          >
-            {{ alias.alias }}
-          </ElTag>
-        </div>
-      </div>
-
       <div v-if="readonly !== true" class="routes-section" data-test="model-route-footer">
         <div class="routes-header">
           <button
@@ -819,11 +804,6 @@ async function copyToClipboard(text: string, field: string): Promise<void> {
   color: #10b981;
 }
 
-.aliases-section {
-  border-top: 1px solid var(--gateway-border);
-  padding-top: 0.75rem;
-}
-
 .section-title {
   font-size: 0.8125rem;
   font-weight: 700;
@@ -834,12 +814,6 @@ async function copyToClipboard(text: string, field: string): Promise<void> {
   display: flex;
   align-items: center;
   gap: 0.375rem;
-}
-
-.aliases-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
 }
 
 .routes-section {

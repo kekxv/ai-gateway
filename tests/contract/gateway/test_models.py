@@ -14,7 +14,6 @@ from ai_gateway.db.models import (
     ApiKeyModel,
     ApiKeyProvider,
     Model,
-    ModelAlias,
     ModelRoute,
     Provider,
     ProviderProtocol,
@@ -122,15 +121,7 @@ async def _listing_catalog(session: AsyncSession) -> tuple[dict[ApiKeyScope, str
 
     model = _model("gpt-4.1-mini")
     model.display_name = "GPT 4.1 Mini"
-    model.aliases.extend(
-        [
-            ModelAlias(alias="fast-chat"),
-            ModelAlias(alias="cheap-chat"),
-            ModelAlias(alias="retired-chat", enabled=False),
-        ]
-    )
     disabled_model = _model("disabled-model", enabled=False)
-    disabled_model.aliases.append(ModelAlias(alias="disabled-model-alias"))
     wrong_channel = _model("claude-only")
     no_route = _model("no-route")
     disabled_route = _model("disabled-route")
@@ -167,7 +158,7 @@ async def _listing_catalog(session: AsyncSession) -> tuple[dict[ApiKeyScope, str
     return raw_keys, model
 
 
-async def test_openai_and_gemini_list_selectable_aliases_in_native_shapes(
+async def test_openai_and_gemini_list_canonical_models_in_native_shapes(
     session: AsyncSession,
 ) -> None:
     raw_keys, _ = await _listing_catalog(session)
@@ -179,22 +170,6 @@ async def test_openai_and_gemini_list_selectable_aliases_in_native_shapes(
     assert openai_response.json() == {
         "object": "list",
         "data": [
-            {
-                "id": "cheap-chat",
-                "object": "model",
-                "owned_by": "gateway",
-                "metadata": {"canonical_model": "gpt-4.1-mini"},
-                "model_types": ["text"],
-                "model_type": "text",
-            },
-            {
-                "id": "fast-chat",
-                "object": "model",
-                "owned_by": "gateway",
-                "metadata": {"canonical_model": "gpt-4.1-mini"},
-                "model_types": ["text"],
-                "model_type": "text",
-            },
             {
                 "id": "gpt-4.1-mini",
                 "object": "model",
@@ -208,24 +183,6 @@ async def test_openai_and_gemini_list_selectable_aliases_in_native_shapes(
     assert gemini_response.status_code == 200
     assert gemini_response.json() == {
         "models": [
-            {
-                "name": "models/cheap-chat",
-                "displayName": "GPT 4.1 Mini",
-                "supportedGenerationMethods": [
-                    "generateContent",
-                    "streamGenerateContent",
-                ],
-                "gatewayMetadata": {"canonical_model": "gpt-4.1-mini"},
-            },
-            {
-                "name": "models/fast-chat",
-                "displayName": "GPT 4.1 Mini",
-                "supportedGenerationMethods": [
-                    "generateContent",
-                    "streamGenerateContent",
-                ],
-                "gatewayMetadata": {"canonical_model": "gpt-4.1-mini"},
-            },
             {
                 "name": "models/gpt-4.1-mini",
                 "displayName": "GPT 4.1 Mini",
@@ -267,21 +224,16 @@ async def test_openai_model_list_exposes_model_capabilities(
     ]
 
 
-async def test_model_list_deduplicates_shared_and_canonical_alias_selectors(
+async def test_model_list_deduplicates_routes_for_the_same_canonical_model(
     session: AsyncSession,
 ) -> None:
     provider = _provider("deduplicated-selectors", Protocol.OPENAI, Protocol.GEMINI)
+    second_provider = _provider("deduplicated-second", Protocol.OPENAI, Protocol.GEMINI)
     canonical_target = _model("shared-selector")
-    canonical_target.aliases.append(ModelAlias(alias="shared-selector"))
-    alias_target_a = _model("shared-alias-target-a")
-    alias_target_a.aliases.append(ModelAlias(alias="shared-selector"))
-    alias_target_b = _model("shared-alias-target-b")
-    alias_target_b.aliases.append(ModelAlias(alias="shared-selector"))
     session.add_all(
         [
             _route(canonical_target, provider, Protocol.OPENAI),
-            _route(alias_target_a, provider, Protocol.OPENAI),
-            _route(alias_target_b, provider, Protocol.OPENAI),
+            _route(canonical_target, second_provider, Protocol.OPENAI),
         ]
     )
     user, _, raw_key = _api_key(ApiKeyScope.ALL)
@@ -302,11 +254,11 @@ async def test_model_list_deduplicates_shared_and_canonical_alias_selectors(
     gemini_models = gemini_response.json()["models"]
     assert [item["name"] for item in gemini_models].count("models/shared-selector") == 1
     shared_gemini = next(item for item in gemini_models if item["name"] == "models/shared-selector")
-    assert shared_gemini["displayName"] == "shared-selector"
+    assert shared_gemini["displayName"] == "Shared Selector"
     assert shared_gemini["gatewayMetadata"] == {}
 
 
-async def test_model_list_deduplicates_case_insensitive_shared_selectors(
+async def test_model_lists_do_not_expose_noncanonical_selectors(
     session: AsyncSession,
 ) -> None:
     provider = _provider(
@@ -314,14 +266,10 @@ async def test_model_list_deduplicates_case_insensitive_shared_selectors(
         Protocol.OPENAI,
         Protocol.CLAUDE,
     )
-    lower_target = _model("case-selector-target-a")
-    lower_target.aliases.append(ModelAlias(alias="shared-case-selector"))
-    upper_target = _model("case-selector-target-b")
-    upper_target.aliases.append(ModelAlias(alias="SHARED-CASE-SELECTOR"))
+    model = _model("case-selector-target")
     session.add_all(
         [
-            _route(lower_target, provider, Protocol.OPENAI),
-            _route(upper_target, provider, Protocol.OPENAI),
+            _route(model, provider, Protocol.OPENAI),
         ]
     )
     user, _, raw_key = _api_key(ApiKeyScope.ALL)
@@ -330,47 +278,23 @@ async def test_model_list_deduplicates_case_insensitive_shared_selectors(
 
     async with _client(session, raw_key) as client:
         listing = await client.get("/v1/models")
-        lower_detail = await client.get("/v1/models/shared-case-selector")
-        upper_detail = await client.get("/v1/models/SHARED-CASE-SELECTOR")
-        claude_detail = await client.get(
-            "/anthropic/v1/models/SHARED-CASE-SELECTOR",
-            headers={"anthropic-version": "2023-06-01"},
-        )
+        alias_detail = await client.get("/v1/models/shared-case-selector")
 
     assert listing.status_code == 200
-    matching_ids = [
-        item["id"]
-        for item in listing.json()["data"]
-        if item["id"].casefold() == "shared-case-selector"
-    ]
-    assert matching_ids == ["shared-case-selector"]
-    assert lower_detail.status_code == 200
-    assert upper_detail.status_code == 200
-    assert claude_detail.status_code == 200
-    assert lower_detail.json()["id"] == "shared-case-selector"
-    assert upper_detail.json()["id"] == "shared-case-selector"
-    assert claude_detail.json()["id"] == "shared-case-selector"
+    assert [item["id"] for item in listing.json()["data"]] == ["case-selector-target"]
+    assert alias_detail.status_code == 404
+    assert alias_detail.json()["error"]["code"] == "model_not_found"
 
 
-async def test_openai_detail_preserves_alias_identity_and_scope(
+async def test_openai_detail_resolves_only_canonical_names(
     session: AsyncSession,
 ) -> None:
     raw_keys, _ = await _listing_catalog(session)
     async with _client(session, raw_keys[ApiKeyScope.MODELS]) as client:
-        alias_response = await client.get("/v1/models/fast-chat")
         canonical_response = await client.get("/v1/models/gpt-4.1-mini")
-        disabled_alias_response = await client.get("/v1/models/retired-chat")
+        alias_response = await client.get("/v1/models/fast-chat")
         absent_response = await client.get("/v1/models/no-route")
 
-    assert alias_response.status_code == 200
-    assert alias_response.json() == {
-        "id": "fast-chat",
-        "object": "model",
-        "owned_by": "gateway",
-        "metadata": {"canonical_model": "gpt-4.1-mini"},
-        "model_types": ["text"],
-        "model_type": "text",
-    }
     assert canonical_response.status_code == 200
     assert canonical_response.json() == {
         "id": "gpt-4.1-mini",
@@ -380,7 +304,7 @@ async def test_openai_detail_preserves_alias_identity_and_scope(
         "model_types": ["text"],
         "model_type": "text",
     }
-    for response in (disabled_alias_response, absent_response):
+    for response in (alias_response, absent_response):
         assert response.status_code == 404
         assert response.json()["error"]["code"] == "model_not_found"
 
@@ -390,16 +314,6 @@ async def test_openai_detail_preserves_alias_identity_and_scope(
     [
         ("/v1/models/vendor/model", "vendor/model", {}),
         ("/v1/models/vendor%2Fmodel", "vendor/model", {}),
-        (
-            "/v1/models/fast/family",
-            "fast/family",
-            {"canonical_model": "vendor/model"},
-        ),
-        (
-            "/v1/models/fast%2Ffamily",
-            "fast/family",
-            {"canonical_model": "vendor/model"},
-        ),
     ],
 )
 async def test_openai_detail_accepts_slash_ids_from_list(
@@ -410,7 +324,6 @@ async def test_openai_detail_accepts_slash_ids_from_list(
 ) -> None:
     provider = _provider("slash-openai", Protocol.OPENAI)
     model = _model("vendor/model")
-    model.aliases.append(ModelAlias(alias="fast/family"))
     session.add(_route(model, provider, Protocol.OPENAI))
     user, _, raw_key = _api_key(ApiKeyScope.ALL)
     session.add(user)
@@ -421,10 +334,7 @@ async def test_openai_detail_accepts_slash_ids_from_list(
         detail = await client.get(path)
 
     assert listing.status_code == 200
-    assert [item["id"] for item in listing.json()["data"]] == [
-        "fast/family",
-        "vendor/model",
-    ]
+    assert [item["id"] for item in listing.json()["data"]] == ["vendor/model"]
     assert detail.status_code == 200
     assert detail.json() == {
         "id": expected_id,
@@ -444,20 +354,13 @@ async def test_all_api_key_scope_modes_filter_names_through_same_channel_route(
     raw_keys, allowed_model = await _listing_catalog(session)
     other_provider = _provider(f"other-{scope.value}", Protocol.OPENAI, Protocol.GEMINI)
     other_model = _model(f"other-model-{scope.value}")
-    other_model.aliases.append(ModelAlias(alias=f"other-alias-{scope.value}"))
     session.add(_route(other_model, other_provider, Protocol.OPENAI))
     await session.flush()
 
     if scope is ApiKeyScope.ALL:
-        expected_ids = {
-            "cheap-chat",
-            "fast-chat",
-            "gpt-4.1-mini",
-            f"other-alias-{scope.value}",
-            f"other-model-{scope.value}",
-        }
+        expected_ids = {"gpt-4.1-mini", f"other-model-{scope.value}"}
     else:
-        expected_ids = {"cheap-chat", "fast-chat", allowed_model.canonical_name}
+        expected_ids = {allowed_model.canonical_name}
 
     async with _client(session, raw_keys[scope]) as client:
         openai_response = await client.get("/v1/models")
@@ -652,7 +555,6 @@ async def test_dedicated_anthropic_model_routes_do_not_require_version_header(
     openai_provider = _provider("dedicated-openai", Protocol.OPENAI)
     claude_model = _model("claude-dedicated")
     claude_model.display_name = "Claude Dedicated"
-    claude_model.aliases.append(ModelAlias(alias="claude-friendly"))
     openai_model = _model("openai-only")
     session.add_all(
         [
@@ -666,7 +568,7 @@ async def test_dedicated_anthropic_model_routes_do_not_require_version_header(
 
     async with _client(session, headers={"x-api-key": raw_key}) as client:
         listing = await client.get("/anthropic/v1/models")
-        alias = await client.get("/anthropic/v1/models/claude-friendly")
+        former_alias = await client.get("/anthropic/v1/models/claude-friendly")
         canonical = await client.get("/anthropic/v1/models/claude-dedicated")
         openai_only = await client.get("/anthropic/v1/models/openai-only")
         missing = await client.get("/anthropic/v1/models/missing")
@@ -679,15 +581,9 @@ async def test_dedicated_anthropic_model_routes_do_not_require_version_header(
                 "display_name": "Claude Dedicated",
                 "created_at": "2024-01-01T00:00:00Z",
             },
-            {
-                "id": "claude-friendly",
-                "display_name": "Claude Dedicated",
-                "created_at": "2024-01-01T00:00:00Z",
-            },
         ]
     }
-    assert alias.status_code == 200
-    assert alias.json()["id"] == "claude-friendly"
+    assert former_alias.status_code == 404
     assert canonical.status_code == 200
     assert canonical.json()["id"] == "claude-dedicated"
     for response in (openai_only, missing):
@@ -803,3 +699,63 @@ async def test_claude_endpoint_handles_authentication_errors(
 
     assert response.status_code == 401
     assert "error" in response.json()
+
+
+@pytest.mark.parametrize("scope", [ApiKeyScope.MODELS, ApiKeyScope.PROVIDERS_AND_MODELS])
+async def test_migrated_model_grant_lists_only_original_provider_protocols(
+    session: AsyncSession,
+    scope: ApiKeyScope,
+) -> None:
+    from ai_gateway.auth.api_key import authenticate_api_key
+    from ai_gateway.db.models import ApiKeyModelProviderScope
+    from ai_gateway.routing.service import Router
+    from ai_gateway.routing.types import NoRouteAvailable
+
+    user, key, raw_key = _api_key(scope)
+    model = _model("converted-selector")
+    allowed = _provider("original-provider", Protocol.OPENAI)
+    other = _provider("merged-provider", Protocol.CLAUDE)
+    same_protocol = _provider("merged-openai-provider", Protocol.OPENAI)
+    key.model_links = [ApiKeyModel(model=model)]
+    key.provider_links = [
+        ApiKeyProvider(provider=provider) for provider in (allowed, other, same_protocol)
+    ]
+    session.add_all(
+        [
+            user,
+            _route(model, allowed, Protocol.OPENAI),
+            _route(model, other, Protocol.CLAUDE),
+            _route(model, same_protocol, Protocol.OPENAI),
+        ]
+    )
+    await session.flush()
+    session.add(
+        ApiKeyModelProviderScope(api_key_id=key.id, model_id=model.id, provider_id=allowed.id)
+    )
+    await session.flush()
+    async with _client(session, raw_key) as client:
+        openai = await client.get("/v1/models")
+        claude = await client.get("/anthropic/v1/models")
+    assert openai.status_code == claude.status_code == 200
+    assert [row["id"] for row in openai.json()["data"]] == [model.canonical_name]
+    assert claude.json()["data"] == []
+
+    principal = await authenticate_api_key(raw_key, session)
+    router = Router(session)
+    selected = await router.select_route(
+        model.id, principal, preferred_provider_id=same_protocol.id
+    )
+    assert selected.provider_id == allowed.id
+    with pytest.raises(NoRouteAvailable):
+        await router.select_route(model.id, principal, excluded_route_ids={selected.route_id})
+
+    # An empty migrated allowlist must not become an unrestricted model grant.
+    restriction = await session.get(ApiKeyModelProviderScope, (key.id, model.id, allowed.id))
+    assert restriction is not None
+    restriction.provider_id = 0
+    await session.flush()
+    principal = await authenticate_api_key(raw_key, session)
+    with pytest.raises(NoRouteAvailable):
+        await router.select_route(model.id, principal)
+    async with _client(session, raw_key) as client:
+        assert (await client.get("/v1/models")).json()["data"] == []

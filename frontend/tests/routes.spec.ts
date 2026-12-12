@@ -27,7 +27,6 @@ const models: ModelResponse[] = [
     cache_write_price_per_million: '0.00000000',
     price_multiplier: 1.0,
     enabled: true,
-    aliases: [{ id: 101, alias: 'fast-chat', enabled: true }],
     routing_strategy: 'weighted_random',
     created_at: '2026-07-22T08:00:00Z',
     updated_at: '2026-07-22T08:00:00Z',
@@ -42,7 +41,6 @@ const models: ModelResponse[] = [
     cache_write_price_per_million: '0.00000000',
     price_multiplier: 1.0,
     enabled: true,
-    aliases: [],
     routing_strategy: 'weighted_random',
     created_at: '2026-07-22T08:00:00Z',
     updated_at: '2026-07-22T08:00:00Z',
@@ -239,7 +237,7 @@ async function mountRoutes(
 }
 
 describe('加权模型路由管理', () => {
-  it('清楚标注提供商原始模型名并说明别名重写', async () => {
+  it('清楚标注提供商原始模型名和内部价格来源', async () => {
     const wrapper = mount(RouteFormDrawer, {
       props: {
         modelValue: true,
@@ -512,7 +510,7 @@ describe('加权模型路由管理', () => {
     await flushPromises()
 
     expect(patchBodies).toEqual([{ weight: 640 }])
-    expect(wrapper.get('[data-test="route-notice"]').text()).toContain('已保存')
+    expect(document.body.querySelector('.el-message')?.textContent).toContain('已保存')
     wrapper.unmount()
   })
 
@@ -532,7 +530,7 @@ describe('加权模型路由管理', () => {
     await wrapper.get('[data-test="delete-route-203"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="edit-route-203"]').exists()).toBe(false)
-    expect(wrapper.get('[data-test="route-notice"]').text()).toContain('已删除')
+    expect(document.body.querySelector('.el-message')?.textContent).toContain('已删除')
     wrapper.unmount()
   })
 
@@ -596,7 +594,7 @@ describe('加权模型路由管理', () => {
     expect(await requests[0]?.text()).toBe('')
     expect(wrapper.get('[data-test="model-card-2"]').text()).toContain('健康')
     expect(wrapper.find('[data-test="recover-route-203"]').exists()).toBe(false)
-    expect(wrapper.get('[data-test="route-notice"]').text()).toContain('已恢复')
+    expect(document.body.querySelector('.el-message')?.textContent).toContain('已恢复')
     wrapper.unmount()
   })
 
@@ -615,7 +613,7 @@ describe('加权模型路由管理', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-test="model-card-2"]').text()).toContain('不可用')
-    expect(wrapper.find('[data-test="route-notice"]').exists()).toBe(false)
+    expect(document.body.querySelector('.el-message') !== null).toBe(false)
 
     server.use(
       http.post('/admin/model-routes/203/recover', () =>
@@ -628,7 +626,7 @@ describe('加权模型路由管理', () => {
     await wrapper.get('[data-test="recover-route-203"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('[data-test="route-notice"]').text()).toContain('服务暂时不可用')
+    expect(document.body.querySelector('.el-message')?.textContent).toContain('服务暂时不可用')
     wrapper.unmount()
   })
 
@@ -649,7 +647,7 @@ describe('加权模型路由管理', () => {
 
     expect(wrapper.find('[data-test="model-card-1"] [data-test="edit-route-202"]').exists()).toBe(true)
     expect(wrapper.get('[data-test="route-status-203"]').text()).toContain('已启用')
-    expect(wrapper.find('[data-test="route-notice"]').exists()).toBe(false)
+    expect(document.body.querySelector('.el-message') !== null).toBe(false)
     wrapper.unmount()
   })
 
@@ -805,7 +803,7 @@ describe('加权模型路由管理', () => {
 
     expect(wrapper.find('[data-test="edit-route-201"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="model-card-1"]').text()).toContain('GPT 4.1')
-    expect(wrapper.get('[data-test="route-notice"]').text()).toContain('已删除')
+    expect(document.body.querySelector('.el-message')?.textContent).toContain('已删除')
     wrapper.unmount()
   })
 

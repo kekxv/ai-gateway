@@ -149,7 +149,6 @@ const models: ModelResponse[] = [
     cache_write_price_per_million: '0.00000000',
     price_multiplier: 1,
     enabled: true,
-    aliases: [],
     routing_strategy: 'weighted_random',
     created_at: '2026-07-22T00:00:00Z',
     updated_at: '2026-07-22T00:00:00Z',

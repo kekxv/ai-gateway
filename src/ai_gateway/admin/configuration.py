@@ -59,7 +59,6 @@ from ai_gateway.core.enums import (
 from ai_gateway.core.security import decrypt_secret, encrypt_secret
 from ai_gateway.db.models import (
     Model,
-    ModelAlias,
     ModelPriceTier,
     ModelRoute,
     ModelTimePriceRule,
@@ -139,13 +138,6 @@ class CatalogProvider(BaseModel):
         return _provider_multiplier_fields(value)
 
 
-class CatalogAlias(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    alias: CatalogName
-    enabled: bool = True
-
-
 class CatalogRoute(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -181,7 +173,6 @@ class CatalogModel(BaseModel):
     price_multiplier: PriceMultiplier = Decimal("1.00")
     enabled: bool = True
     routing_strategy: RoutingStrategy = "weighted_random"
-    aliases: list[CatalogAlias] = Field(default_factory=list)
     routes: list[CatalogRoute] = Field(default_factory=list)
     price_tiers: list[ModelPriceTierInput] = Field(default_factory=list)
     time_price_rules: list[ModelTimePriceRuleInput] = Field(default_factory=list)
@@ -231,7 +222,6 @@ async def export_catalog_bundle(
         await session.scalars(
             select(Model)
             .options(
-                selectinload(Model.aliases),
                 selectinload(Model.routes).selectinload(ModelRoute.provider),
                 selectinload(Model.price_tiers),
                 selectinload(Model.time_price_rules),
@@ -317,13 +307,6 @@ async def _validate_import_bundle(session: AsyncSession, bundle: CatalogBundle) 
             if key in protocol_keys:
                 _raise_catalog_import_validation("Provider protocol references must be unique")
             protocol_keys.add(key)
-
-    for model in bundle.models:
-        model_aliases: set[str] = set()
-        for alias in model.aliases:
-            if alias.alias in model_aliases:
-                _raise_catalog_import_validation("Model aliases must be unique")
-            model_aliases.add(alias.alias)
 
     route_provider_names = {route.provider for model in bundle.models for route in model.routes}
     providers_with_protocols = set(
@@ -481,7 +464,6 @@ async def _merge_catalog_bundle(
             await session.scalars(
                 select(Model)
                 .options(
-                    selectinload(Model.aliases),
                     selectinload(Model.price_tiers),
                     selectinload(Model.time_price_rules),
                 )
@@ -552,15 +534,6 @@ async def _merge_catalog_bundle(
             model.cache_write_price_per_million = first_tier.cache_write_price_per_million
             model.cache_write_30m_price_per_million = first_tier.cache_write_30m_price_per_million
             model.cache_write_12h_price_per_million = first_tier.cache_write_12h_price_per_million
-        aliases = {alias.alias: alias for alias in model.aliases}
-        for alias_payload in model_payload.aliases:
-            alias = aliases.get(alias_payload.alias)
-            if alias is None:
-                alias = ModelAlias(alias=alias_payload.alias, enabled=alias_payload.enabled)
-                model.aliases.append(alias)
-                aliases[alias.alias] = alias
-            else:
-                alias.enabled = alias_payload.enabled
     await session.flush()
 
     routes_created = 0
@@ -801,10 +774,6 @@ def _catalog_model(model: Model) -> CatalogModel:
         price_multiplier=model.price_multiplier,
         enabled=model.enabled,
         routing_strategy=cast(RoutingStrategy, model.routing_strategy),
-        aliases=[
-            CatalogAlias(alias=alias.alias, enabled=alias.enabled)
-            for alias in sorted(model.aliases, key=lambda item: item.alias)
-        ],
         routes=[
             CatalogRoute(
                 provider=route.provider.name,

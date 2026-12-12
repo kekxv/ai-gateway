@@ -38,7 +38,6 @@ from ai_gateway.db.models import (
     AuthRateLimit,
     LedgerEntry,
     Model,
-    ModelAlias,
     ModelRoute,
     Provider,
     ProviderProtocol,
@@ -407,11 +406,10 @@ async def provision_gateway(
             "/admin/models",
             headers=admin_headers,
             json={
-                "canonical_name": f"canonical{qualifier}-{suffix}",
+                "canonical_name": alias,
                 "display_name": f"E2E {protocol} model",
                 "input_price_per_million": "1000.00000000",
                 "output_price_per_million": "2000.00000000",
-                "aliases": [alias],
             },
         )
         assert model.status_code == 201, model.text
@@ -597,10 +595,6 @@ async def exercise_admin_and_auth_regression(
             "input_price_per_million": model.json()["input_price_per_million"],
             "output_price_per_million": model.json()["output_price_per_million"],
             "enabled": True,
-            "aliases": [
-                {"alias": item["alias"], "enabled": item["enabled"]}
-                for item in model.json()["aliases"]
-            ],
             "routing_strategy": "weighted_random",
         },
     )
@@ -862,9 +856,7 @@ async def assert_durable_results(
     assert models.status_code == 200, models.text
     listed = {item["id"]: item for item in models.json()["data"]}
     assert state.alias in listed
-    assert listed[state.alias]["metadata"] == {
-        "canonical_model": f"canonical-{state.alias.removeprefix('friendly-')}"
-    }
+    assert listed[state.alias]["metadata"] == {}
 
     for route_id in (state.route_id, state.claude_route_id, state.gemini_route_id):
         route = await client.get(f"/admin/model-routes/{route_id}", headers=state.admin_headers)
@@ -1118,9 +1110,9 @@ async def cleanup_e2e_records(engine: AsyncEngine, suffix: str) -> None:
                 select(Model.id).where(
                     Model.canonical_name.in_(
                         [
-                            f"canonical-{suffix}",
-                            f"canonical-claude-{suffix}",
-                            f"canonical-gemini-{suffix}",
+                            f"friendly-{suffix}",
+                            f"friendly-claude-{suffix}",
+                            f"friendly-gemini-{suffix}",
                             f"aux-model-{suffix}",
                         ]
                     )
@@ -1150,7 +1142,6 @@ async def cleanup_e2e_records(engine: AsyncEngine, suffix: str) -> None:
             await session.execute(delete(ApiKey).where(ApiKey.id.in_(api_key_ids)))
         if model_ids:
             await session.execute(delete(ModelRoute).where(ModelRoute.model_id.in_(model_ids)))
-            await session.execute(delete(ModelAlias).where(ModelAlias.model_id.in_(model_ids)))
             await session.execute(delete(Model).where(Model.id.in_(model_ids)))
         if provider_ids:
             await session.execute(

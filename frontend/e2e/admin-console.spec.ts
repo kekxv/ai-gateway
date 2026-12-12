@@ -530,7 +530,6 @@ test('creates, verifies, and safely cleans up console records', async ({ page })
     const providerName = `e2e-provider-${unique}`
     const modelCanonicalName = `e2e-model-${unique}`
     const modelDisplayName = `E2E Model ${unique}`
-    const modelAlias = `e2e-friendly-model-${unique}`
     const userEmail = `e2e-user-${unique}@example.com`
     const apiKeyName = `e2e-key-${unique}`
     const entities: CreatedEntities = {}
@@ -623,15 +622,12 @@ test('creates, verifies, and safely cleans up console records', async ({ page })
       await page.getByTestId('model-display-name').fill(modelDisplayName)
       await page.getByTestId('model-input-price').fill('1.25000000')
       await page.getByTestId('model-output-price').fill('2.50000000')
-      await page.getByTestId('add-model-alias').click()
-      await page.getByTestId('model-alias-0').fill(modelAlias)
       await page.getByTestId('model-submit').click()
-      await expect(page.getByTestId('model-notice')).toContainText('模型已创建')
-      await page.getByTestId('model-search').fill(modelAlias)
+      await expect(page.locator('.el-message').last()).toContainText('模型已创建')
+      await page.getByTestId('model-search').fill(modelCanonicalName)
       const modelCard = page
         .locator('[data-test^="model-card-"]')
         .filter({ hasText: modelCanonicalName })
-      await expect(modelCard).toContainText(modelAlias)
       entities.modelId = await numericId(
         modelCard.locator('[data-test^="edit-model-"]'),
         'edit-model-',
@@ -641,7 +637,7 @@ test('creates, verifies, and safely cleans up console records', async ({ page })
       await page.getByTestId('route-provider-model').selectOption({ label: 'e2e-original-model (e2e-original-model)' })
       await page.getByTestId('route-weight').locator('input').fill('75')
       await page.getByTestId('route-submit').click()
-      await expect(page.getByTestId('route-notice')).toContainText('模型路由已创建')
+      await expect(page.locator('.el-message').last()).toContainText('模型路由已创建')
       await modelCard.getByRole('button', { name: /模型路由/ }).click()
       const routeItem = modelCard.locator('.route-item').filter({ hasText: 'e2e-original-model' })
       await expect(routeItem).toContainText('e2e-original-model')

@@ -8,7 +8,7 @@ const model: ModelResponse = {
   id: 1, canonical_name: 'test', display_name: 'Test', enabled: true,
   input_price_per_million: '2', output_price_per_million: '3', cache_read_price_per_million: '1',
   cache_write_price_per_million: '4', cache_write_30m_price_per_million: '0',
-  cache_write_12h_price_per_million: '5', price_multiplier: 1, aliases: [],
+  cache_write_12h_price_per_million: '5', price_multiplier: 1,
   routing_strategy: 'weighted_random', created_at: '', updated_at: '',
 }
 

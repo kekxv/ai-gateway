@@ -3,7 +3,18 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, LargeBinary, String, func, text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Integer,
+    LargeBinary,
+    String,
+    func,
+    text,
+)
 from sqlalchemy.dialects import mysql
 from sqlalchemy.dialects.mysql import BINARY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -150,3 +161,20 @@ class ApiKeyModel(Base):
 
     api_key: Mapped[ApiKey] = relationship(back_populates="model_links")
     model: Mapped[Model] = relationship(back_populates="api_key_links")
+
+
+class ApiKeyModelProviderScope(Base):
+    """Provider allowlist retained when an alias grant is promoted to a model grant."""
+
+    __tablename__ = "api_key_model_provider_scopes"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["api_key_id", "model_id"],
+            ["api_key_models.api_key_id", "api_key_models.model_id"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    api_key_id: Mapped[int] = mapped_column(primary_key=True)
+    model_id: Mapped[int] = mapped_column(primary_key=True)
+    provider_id: Mapped[int] = mapped_column(primary_key=True)

@@ -20,11 +20,11 @@ from ai_gateway.db.models import (
     Account,
     ApiKey,
     ApiKeyModel,
+    ApiKeyModelProviderScope,
     ApiKeyProvider,
     ConfigAuditLog,
     LedgerEntry,
     Model,
-    ModelAlias,
     ModelRoute,
     Provider,
     ProviderProtocol,
@@ -132,7 +132,7 @@ def test_schema_contains_exact_tables_and_columns() -> None:
             "created_at",
             "updated_at",
         },
-        "model_aliases": {"id", "model_id", "alias", "enabled"},
+        "api_key_model_provider_scopes": {"api_key_id", "model_id", "provider_id"},
         "model_price_tiers": {
             "id",
             "model_id",
@@ -349,16 +349,8 @@ def test_required_unique_constraints_and_indexes_are_declared() -> None:
     assert ("name",) in unique_column_sets("providers")
     assert ("provider_id", "protocol", "base_url") in unique_column_sets("provider_protocols")
     assert ("canonical_name",) in unique_column_sets("models")
-    assert ("alias",) not in unique_column_sets("model_aliases")
-    assert ("model_id", "alias") in unique_column_sets("model_aliases")
     assert ("model_id", "provider_id") in unique_column_sets("model_routes")
     assert ("idempotency_key",) in unique_column_sets("ledger_entries")
-
-    model_alias_indexes = {
-        (index.name, tuple(column.name for column in index.columns))
-        for index in Base.metadata.tables["model_aliases"].indexes
-    }
-    assert ("ix_model_aliases_alias", ("alias",)) in model_alias_indexes
 
     route_indexes = {
         tuple(column.name for column in index.columns)
@@ -505,7 +497,7 @@ assert all(
         Provider,
         ProviderProtocol,
         Model,
-        ModelAlias,
+        ApiKeyModelProviderScope,
         ModelRoute,
         Account,
         LedgerEntry,

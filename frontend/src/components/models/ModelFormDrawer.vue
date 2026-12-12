@@ -33,13 +33,6 @@ import type {
   ModelUpdate,
 } from '@/api/types'
 
-interface AliasRow {
-  key: number
-  alias: string
-  enabled: boolean
-  error: string
-}
-
 interface PriceTierRow {
   key: number
   maxInputValue: number | null
@@ -101,7 +94,6 @@ const cacheWrite30mPrice = ref('')
 const cacheWrite12hPrice = ref('')
 const priceMultiplier = ref(1.0)
 const enabled = ref(true)
-const aliases = ref<AliasRow[]>([])
 const priceTiers = ref<PriceTierRow[]>([])
 const timePriceRules = ref<TimePriceRuleRow[]>([])
 const canonicalNameError = ref('')
@@ -112,7 +104,6 @@ const outputPriceError = ref('')
 const cacheReadPriceError = ref('')
 const cacheWritePriceError = ref('')
 const formContent = ref<HTMLElement | null>(null)
-let nextAliasKey = 1
 let nextTierKey = 1
 let nextTimeRuleKey = 1
 const weekdayLabels = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
@@ -226,7 +217,6 @@ function resetErrors(): void {
   outputPriceError.value = ''
   cacheReadPriceError.value = ''
   cacheWritePriceError.value = ''
-  for (const row of aliases.value) row.error = ''
   for (const row of priceTiers.value) row.error = ''
   for (const row of timePriceRules.value) row.error = ''
 }
@@ -247,7 +237,6 @@ function clearDraft(): void {
   cacheWrite12hPrice.value = ''
   priceMultiplier.value = 1.0
   enabled.value = true
-  aliases.value = []
   priceTiers.value = []
   timePriceRules.value = []
   resetErrors()
@@ -271,13 +260,6 @@ function resetForm(): void {
   cacheWrite12hPrice.value = model?.cache_write_12h_price_per_million == null ? '' : normalizeDecimalInput(model.cache_write_12h_price_per_million)
   priceMultiplier.value = Number(model?.price_multiplier ?? 1.0)
   enabled.value = model?.enabled ?? true
-  aliases.value =
-    model?.aliases.map((alias) => ({
-      key: nextAliasKey++,
-      alias: alias.alias,
-      enabled: alias.enabled,
-      error: '',
-    })) ?? []
   priceTiers.value =
     model?.price_tiers?.map((tier) => {
       const limit = tierLimitState(tier.max_input_tokens)
@@ -325,14 +307,6 @@ watch(
 onBeforeUnmount(() => {
   if (!props.submitting) clearDraft()
 })
-
-function addAlias(): void {
-  aliases.value.push({ key: nextAliasKey++, alias: '', enabled: true, error: '' })
-}
-
-function removeAlias(index: number): void {
-  aliases.value.splice(index, 1)
-}
 
 function addPriceTier(): void {
   const row: PriceTierRow = {
@@ -404,14 +378,6 @@ async function focusInvalidField(selector: string): Promise<void> {
   if (target === undefined || target === null) return
   if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'center' })
   target.focus()
-}
-
-function aliasesChanged(model: ModelResponse): boolean {
-  if (aliases.value.length !== model.aliases.length) return true
-  return aliases.value.some((row, index) => {
-    const original = model.aliases[index]
-    return original === undefined || row.alias.trim() !== original.alias || row.enabled !== original.enabled
-  })
 }
 
 function tierPayload(): ModelPriceTierInput[] {
@@ -505,14 +471,6 @@ function validate(): string | null {
   if ([cacheWrite30mPrice.value, cacheWrite12hPrice.value].some((price) => price.trim() !== '' && !decimalPattern.test(price.trim()))) {
     cacheWritePriceError.value = 'TTL 价格需留空或填写非负价格，最多 8 位小数'
   }
-  const seen = new Set<string>()
-  for (const row of aliases.value) {
-    const value = row.alias.trim()
-    if (value === '') row.error = '请输入模型别名'
-    else if (seen.has(value)) row.error = '模型别名不能重复'
-    seen.add(value)
-  }
-
   let previousLimit = 0
   for (const [index, row] of priceTiers.value.entries()) {
     const prices = [row.inputPrice, row.outputPrice, row.cacheReadPrice, row.cacheWritePrice]
@@ -561,10 +519,7 @@ function validate(): string | null {
   if (invalidTimeRule !== -1) {
     return '[data-test="model-time-rule-start-' + String(invalidTimeRule) + '"]'
   }
-  const invalidAlias = aliases.value.findIndex((row) => row.error !== '')
-  return invalidAlias === -1
-    ? null
-    : `[data-validation="model-alias-${String(invalidAlias)}"] input`
+  return null
 }
 
 function submitForm(): void {
@@ -575,10 +530,6 @@ function submitForm(): void {
     return
   }
 
-  const aliasPayload = aliases.value.map((row) => ({
-    alias: row.alias.trim(),
-    enabled: row.enabled,
-  }))
   const canonical = canonicalName.value.trim()
   const display = displayName.value.trim()
   if (!editing.value) {
@@ -598,7 +549,6 @@ function submitForm(): void {
       cache_write_12h_price_per_million: cacheWrite12hPrice.value.trim() === '' ? null : cacheWrite12hPrice.value.trim(),
       price_multiplier: priceMultiplier.value,
       enabled: enabled.value,
-      aliases: aliasPayload,
       routing_strategy: 'weighted_random',
       price_tiers: tierPayload(),
       time_price_rules: timePriceRulePayload(),
@@ -639,7 +589,6 @@ function submitForm(): void {
     payload.price_multiplier = priceMultiplier.value
   }
   if (enabled.value !== model.enabled) payload.enabled = enabled.value
-  if (aliasesChanged(model)) payload.aliases = aliasPayload
   if (priceTiersChanged(model)) payload.price_tiers = tierPayload()
   if (timePriceRulesChanged(model)) payload.time_price_rules = timePriceRulePayload()
   emit('submit', payload)
@@ -660,7 +609,7 @@ function submitForm(): void {
     <template #header>
       <div>
         <h2 class="drawer-heading">{{ drawerTitle }}</h2>
-        <p class="drawer-description">配置统一模型名称、调用别名与每百万令牌价格。</p>
+        <p class="drawer-description">配置统一模型名称与每百万令牌价格。</p>
       </div>
     </template>
 
@@ -788,7 +737,7 @@ function submitForm(): void {
               <ElIcon><Plus /></ElIcon>添加分段
             </ElButton>
           </div>
-          <div v-if="priceTiers.length === 0" class="empty-alias">未启用分段计费，使用基础价格。</div>
+          <div v-if="priceTiers.length === 0" class="empty-note">未启用分段计费，使用基础价格。</div>
           <div
             v-for="(row, index) in priceTiers"
             :key="row.key"
@@ -855,7 +804,7 @@ function submitForm(): void {
               <ElIcon><Plus /></ElIcon>添加时段
             </ElButton>
           </div>
-          <div v-if="timePriceRules.length === 0" class="empty-alias">未配置时段规则</div>
+          <div v-if="timePriceRules.length === 0" class="empty-note">未配置时段规则</div>
           <div v-for="(rule, index) in timePriceRules" :key="rule.key" class="tier-row">
             <div class="tier-row__header">
               <div class="tier-row__title"><strong>时段 {{ String(index + 1) }}</strong><span>北京时间</span></div>
@@ -893,51 +842,6 @@ function submitForm(): void {
           <span class="strategy-note">路由策略：加权随机</span>
         </div>
 
-        <section class="alias-section" aria-labelledby="model-alias-heading">
-          <div class="section-heading">
-            <div>
-              <h3 id="model-alias-heading">模型别名</h3>
-              <p>客户端可使用启用的别名调用此模型。</p>
-            </div>
-            <ElButton data-test="add-model-alias" plain :disabled="submitting" @click="addAlias">
-              <ElIcon><Plus /></ElIcon>
-              添加别名
-            </ElButton>
-          </div>
-
-          <div v-if="aliases.length === 0" class="empty-alias">暂未配置别名</div>
-          <div v-for="(row, index) in aliases" :key="row.key" class="alias-row">
-            <ElFormItem
-              :data-validation="`model-alias-${String(index)}`"
-              :label="`别名 ${String(index + 1)}`"
-              :error="row.error"
-            >
-              <ElInput
-                v-model="row.alias"
-                :data-test="`model-alias-${String(index)}`"
-                maxlength="255"
-              />
-            </ElFormItem>
-            <label class="alias-switch">
-              <span>启用</span>
-              <ElSwitch
-                v-model="row.enabled"
-                :data-test="`model-alias-enabled-${String(index)}`"
-              />
-            </label>
-            <ElButton
-              :data-test="`remove-model-alias-${String(index)}`"
-              text
-              type="danger"
-              :disabled="submitting"
-              :aria-label="`移除别名 ${String(index + 1)}`"
-              @click="removeAlias(index)"
-            >
-              <ElIcon><Delete /></ElIcon>
-              移除
-            </ElButton>
-          </div>
-        </section>
       </div>
     </ElForm>
 
@@ -1013,7 +917,6 @@ function submitForm(): void {
 
 .switch-row,
 .section-heading,
-.alias-row,
 .drawer-actions {
   display: flex;
   gap: 1rem;
@@ -1025,8 +928,7 @@ function submitForm(): void {
   margin-bottom: 1.5rem;
 }
 
-.switch-row label,
-.alias-switch {
+.switch-row label {
   display: flex;
   gap: 0.65rem;
   align-items: center;
@@ -1034,12 +936,11 @@ function submitForm(): void {
 }
 
 .strategy-note,
-.empty-alias {
+.empty-note {
   color: var(--gateway-muted);
   font-size: 0.875rem;
 }
 
-.alias-section,
 .tier-section {
   padding-top: 1.25rem;
   border-top: 1px solid var(--gateway-border);
@@ -1137,26 +1038,7 @@ function submitForm(): void {
   border-radius: 6px;
 }
 
-.alias-row {
-  align-items: flex-start;
-  margin-top: 1rem;
-  padding: 1rem;
-  background: #f8fafc;
-  border: 1px solid var(--gateway-border);
-  border-radius: 10px;
-}
-
-.alias-row :deep(.el-form-item) {
-  flex: 1;
-  margin-bottom: 0;
-}
-
-.alias-switch,
-.alias-row > .el-button {
-  margin-top: 1.85rem;
-}
-
-.empty-alias {
+.empty-note {
   margin-top: 1rem;
   padding: 1rem;
   text-align: center;
@@ -1199,15 +1081,10 @@ function submitForm(): void {
     margin-top: 0;
   }
 
-  .section-heading,
-  .alias-row {
+  .section-heading {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .alias-switch,
-  .alias-row > .el-button {
-    margin-top: 0;
-  }
 }
 </style>

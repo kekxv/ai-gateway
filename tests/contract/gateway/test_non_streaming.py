@@ -28,7 +28,7 @@ from ai_gateway.catalog.schemas import ResolvedModel
 from ai_gateway.core.config import Settings
 from ai_gateway.core.enums import ApiKeyScope, Protocol, RouteRuntimeState
 from ai_gateway.core.security import encrypt_secret
-from ai_gateway.db.models import ApiKey, Model, ModelAlias, User
+from ai_gateway.db.models import ApiKey, Model, User
 from ai_gateway.gateway.claude import router as claude_router
 from ai_gateway.gateway.dependencies import get_gateway_service
 from ai_gateway.gateway.gemini import router as gemini_router
@@ -256,7 +256,6 @@ async def _catalog(session: AsyncSession) -> Model:
         input_price_per_million=Decimal("0.1"),
         output_price_per_million=Decimal("0.2"),
     )
-    model.aliases.append(ModelAlias(alias=f"alias-{uuid4()}"))
     session.add_all((user, model))
     await session.flush()
     return model
@@ -264,17 +263,15 @@ async def _catalog(session: AsyncSession) -> Model:
 
 async def _shared_catalog(session: AsyncSession) -> tuple[str, Model, Model]:
     model_a = await _catalog(session)
-    alias = model_a.aliases[0].alias
     model_b = Model(
         canonical_name=f"canonical-b-{uuid4()}",
         display_name="Gateway Contract B",
         input_price_per_million=Decimal("9.1"),
         output_price_per_million=Decimal("9.2"),
     )
-    model_b.aliases.append(ModelAlias(alias=alias))
     session.add(model_b)
     await session.flush()
-    return alias, model_a, model_b
+    return model_b.canonical_name, model_a, model_b
 
 
 def _request(protocol: Protocol, model: str) -> tuple[str, dict[str, Any]]:
@@ -473,14 +470,14 @@ async def test_claude_count_tokens_authenticates_before_parsing(session: AsyncSe
 
 @pytest.mark.parametrize("inbound", CHAT_PROTOCOLS)
 @pytest.mark.parametrize("outbound", CHAT_PROTOCOLS)
-async def test_all_protocol_pairs_bind_alias_to_selected_upstream_model(
+async def test_all_protocol_pairs_bind_canonical_name_to_selected_upstream_model(
     session: AsyncSession,
     inbound: Protocol,
     outbound: Protocol,
 ) -> None:
     settings = _settings()
     model = await _catalog(session)
-    alias = model.aliases[0].alias
+    alias = model.canonical_name
     upstream_model = f"native-{outbound.value}-{uuid4()}"
     route = RouteCandidate(
         route_id=11,
@@ -584,7 +581,7 @@ async def test_claude_session_binds_successful_provider(session: AsyncSession) -
         router_factory=lambda _: router,
         affinity_store=affinity,
     )
-    path, body = _request(Protocol.CLAUDE, model.aliases[0].alias)
+    path, body = _request(Protocol.CLAUDE, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",
@@ -659,7 +656,7 @@ async def test_codex_session_rebinds_after_failover_and_stays_on_replacement(
         router_factory=lambda _: router,
         affinity_store=affinity,
     )
-    path, body = _request(Protocol.OPENAI, model.aliases[0].alias)
+    path, body = _request(Protocol.OPENAI, model.canonical_name)
     body["prompt_cache_key"] = "01a013c8-ab2d-7243-85ec-07733e2c105a"
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
@@ -735,7 +732,7 @@ async def test_repeated_requests_with_same_session_id_keep_the_bound_provider(
         router_factory=lambda _: router,
         affinity_store=affinity,
     )
-    path, body = _request(Protocol.OPENAI, model.aliases[0].alias)
+    path, body = _request(Protocol.OPENAI, model.canonical_name)
     body["prompt_cache_key"] = "codex-conversation-42"
     session_id = "codex-session-42"
     async with AsyncClient(
@@ -793,7 +790,7 @@ async def test_affinity_store_failures_do_not_fail_successful_request(
         router_factory=lambda _: FakeRouter([route]),
         affinity_store=affinity,
     )
-    path, body = _request(Protocol.OPENAI, model.aliases[0].alias)
+    path, body = _request(Protocol.OPENAI, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",
@@ -840,7 +837,7 @@ async def test_failed_upstream_does_not_replace_session_binding(
         router_factory=lambda _: FakeRouter([route]),
         affinity_store=affinity,
     )
-    path, body = _request(Protocol.OPENAI, model.aliases[0].alias)
+    path, body = _request(Protocol.OPENAI, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",
@@ -856,7 +853,7 @@ async def test_failed_upstream_does_not_replace_session_binding(
     assert affinity.binds == []
 
 
-async def test_shared_alias_selected_model_controls_http_lifecycle_and_retries(
+async def test_selected_canonical_model_controls_http_lifecycle_and_retries(
     session: AsyncSession,
 ) -> None:
     settings = _settings()
@@ -989,7 +986,7 @@ async def test_openai_compatible_credentialless_route_sends_normal_upstream_requ
         http_client_factory=FakeHttpClients(upstream_client),
         router_factory=lambda _: FakeRouter([route]),
     )
-    path, body = _request(Protocol.OPENAI, model.aliases[0].alias)
+    path, body = _request(Protocol.OPENAI, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",
@@ -1011,7 +1008,7 @@ async def test_same_protocol_preserves_vendor_json_and_response_bytes(
 ) -> None:
     settings = _settings()
     model = await _catalog(session)
-    alias = model.aliases[0].alias
+    alias = model.canonical_name
     upstream_model = f"native-{protocol.value}"
     route = RouteCandidate(
         route_id=12,
@@ -1149,7 +1146,7 @@ async def test_malformed_json_returns_native_400_without_upstream(
 async def test_no_route_request_is_audited(session: AsyncSession) -> None:
     settings = _settings()
     model = await _catalog(session)
-    alias = model.aliases[0].alias
+    alias = model.canonical_name
     upstream_client = httpx.AsyncClient(
         transport=httpx.MockTransport(lambda _: httpx.Response(500))
     )
@@ -1230,7 +1227,7 @@ async def test_billing_failure_after_model_selection_is_audited_once(
 ) -> None:
     settings = _settings()
     model = await _catalog(session)
-    alias = model.aliases[0].alias
+    alias = model.canonical_name
     route = RouteCandidate(
         route_id=161,
         model_id=model.id,
@@ -1374,7 +1371,7 @@ async def test_missing_upstream_content_type_remains_absent(session: AsyncSessio
         http_client_factory=FakeHttpClients(upstream_client),
         router_factory=lambda _: FakeRouter([route]),
     )
-    path, body = _request(Protocol.OPENAI, model.aliases[0].alias)
+    path, body = _request(Protocol.OPENAI, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",
@@ -1421,7 +1418,7 @@ async def test_same_client_idempotency_header_never_reuses_billing_key(
         http_client_factory=FakeHttpClients(upstream_client),
         router_factory=lambda _: FakeRouter([route]),
     )
-    path, body = _request(Protocol.OPENAI, model.aliases[0].alias)
+    path, body = _request(Protocol.OPENAI, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",
@@ -1486,7 +1483,7 @@ async def test_network_error_family_retries_distinct_route_and_audits_attempt(
         http_client_factory=FakeHttpClients(upstream_client),
         router_factory=lambda _: router,
     )
-    path, body = _request(Protocol.OPENAI, model.aliases[0].alias)
+    path, body = _request(Protocol.OPENAI, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",
@@ -1542,7 +1539,7 @@ async def test_network_failover_is_bounded_by_distinct_routes(session: AsyncSess
         http_client_factory=FakeHttpClients(upstream_client),
         router_factory=lambda _: FakeRouter(routes),
     )
-    path, body = _request(Protocol.OPENAI, model.aliases[0].alias)
+    path, body = _request(Protocol.OPENAI, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",
@@ -1607,7 +1604,7 @@ async def test_cross_protocol_invalid_response_penalizes_route_and_fails_over(
         http_client_factory=FakeHttpClients(upstream_client),
         router_factory=lambda _: router,
     )
-    path, body = _request(Protocol.GEMINI, model.aliases[0].alias)
+    path, body = _request(Protocol.GEMINI, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",
@@ -1669,7 +1666,7 @@ async def test_final_cross_protocol_invalid_response_is_audited_without_health_s
         http_client_factory=FakeHttpClients(upstream_client),
         router_factory=lambda _: router,
     )
-    path, body = _request(Protocol.GEMINI, model.aliases[0].alias)
+    path, body = _request(Protocol.GEMINI, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",
@@ -1728,7 +1725,7 @@ async def test_cross_protocol_upstream_400_is_not_retried_and_uses_native_error(
         http_client_factory=FakeHttpClients(upstream_client),
         router_factory=lambda _: FakeRouter([route]),
     )
-    path, body = _request(Protocol.CLAUDE, model.aliases[0].alias)
+    path, body = _request(Protocol.CLAUDE, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",
@@ -1786,7 +1783,7 @@ async def test_cleanup_failures_do_not_replace_original_cancellation(
         http_client_factory=FakeHttpClients(upstream_client),
         router_factory=lambda _: CancellingRouter([]),
     )
-    path, body = _request(Protocol.OPENAI, model.aliases[0].alias)
+    path, body = _request(Protocol.OPENAI, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",
@@ -1804,7 +1801,7 @@ async def test_nonstream_completed_usage_is_recoverable_when_settlement_fails(
 ) -> None:
     settings = _settings()
     model = await _catalog(session)
-    alias = model.aliases[0].alias
+    alias = model.canonical_name
     upstream_model = "native-recovery"
     route = RouteCandidate(
         route_id=121,
@@ -1911,7 +1908,7 @@ async def test_health_failure_write_is_auxiliary_to_bounded_failover(
         http_client_factory=FakeHttpClients(upstream_client),
         router_factory=lambda _: router,
     )
-    path, body = _request(Protocol.OPENAI, model.aliases[0].alias)
+    path, body = _request(Protocol.OPENAI, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",
@@ -1970,7 +1967,7 @@ async def test_health_success_write_is_auxiliary_to_successful_response(
         http_client_factory=FakeHttpClients(upstream_client),
         router_factory=lambda _: router,
     )
-    path, body = _request(Protocol.OPENAI, model.aliases[0].alias)
+    path, body = _request(Protocol.OPENAI, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",
@@ -2035,7 +2032,7 @@ async def test_retry_response_close_failure_is_auxiliary_to_failover(
         http_client_factory=FakeHttpClients(upstream_client),
         router_factory=lambda _: FakeRouter(routes),
     )
-    path, body = _request(Protocol.OPENAI, model.aliases[0].alias)
+    path, body = _request(Protocol.OPENAI, model.canonical_name)
     async with AsyncClient(
         transport=ASGITransport(app=_app(service)),
         base_url="http://test",

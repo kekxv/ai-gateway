@@ -2,7 +2,7 @@
 
 **[English](README.md)** | **[中文](README.zh-CN.md)**
 
-Lean AI Gateway 是一个专注于多 AI 提供商的网关，支持 OpenAI、Claude 和 Gemini 的 HTTP/SSE 协议，以及 OpenAI Realtime 和 Gemini Live 的 WebSocket 协议。它提供模型别名、加权路由、API Key 作用域控制、基于 MySQL 的路由健康检查、精确的 `Decimal` 计费，以及 GZIP 压缩的脱敏审计日志，无需 Redis、Celery 或 Kafka。
+Lean AI Gateway 是一个专注于多 AI 提供商的网关，支持 OpenAI、Claude 和 Gemini 的 HTTP/SSE 协议，以及 OpenAI Realtime 和 Gemini Live 的 WebSocket 协议。它提供独立公共模型、加权路由、API Key 作用域控制、基于 MySQL 的路由健康检查、精确的 `Decimal` 计费，以及 GZIP 压缩的脱敏审计日志，无需 Redis、Celery 或 Kafka。
 
 服务在 MySQL 之外完全无状态。每个容器运行一个 Uvicorn 进程，通过水平扩展容器来提升容量。
 
@@ -15,18 +15,18 @@ Lean AI Gateway 是一个专注于多 AI 提供商的网关，支持 OpenAI、Cl
 - 基于权重的随机路由，使用 MySQL 保存健康状态、冷却时间和半开探测，并自动避开故障路由。
 - 单个提供商可配置多种协议、可选模型自动发现、HTTP/HTTPS 代理，以及支持主机、端口、
   IPv4/IPv6 和 CIDR 的 `NO_PROXY` 规则。
-- 支持规范模型、模型别名、精确的每百万 Token 价格和提供商专用 `upstream_model`。多个启用模型可共享
-  同一别名，网关会按已配置权重从其可用路由中随机选择；规范模型名仍保持唯一。模型目录会返回别名，但
-  转发到上游前始终会改写为提供商的原始模型名。
+- 支持独立公共模型、精确的每百万 Token 价格和提供商专用 `upstream_model`。公共模型名称唯一，
+  可关联多个供应商模型，网关按路由权重选择上游；转发前会改写为供应商的原始模型名。
+  旧模型别名在迁移 `0035` 中转换为独立公共模型，不再提供别名编辑。
 - API Key 独立管理，可授权全部资源、指定提供商、指定模型，或同时限定提供商与模型集合。
 - 支持公开注册并确保首位用户唯一成为管理员，同时提供 JWT access/refresh 认证、角色权限控制、
   修改密码，以及 TOTP 首次绑定、安全换绑和关闭。
-- 普通用户可在控制台浏览已启用模型和别名，并创建、编辑、轮换或删除自己的 API Key；所有者由登录
+- 普通用户可在控制台浏览已启用公共模型，并创建、编辑、轮换或删除自己的 API Key；所有者由登录
   身份确定，供应商作用域仍只允许管理员配置。
 - 基于 `Decimal` 的精确余额、预留、结算、调账和不可变账本。
 - 脱敏请求日志、后端游标分页，以及 GZIP 压缩的请求/响应详情。
 - 支持供应商和模型级别的价格倍率配置，灵活调整计费价格。
-- 供应商内页管理上游模型及其内部价格或积分；对外模型页管理公开名称、别名和用户价格，
+- 供应商内页管理上游模型及其内部价格或积分；对外模型页管理公开名称和用户价格，
   并通过路由关联供应商模型。内部价格和用户价格分开配置。
 - 模型分段计费长度上限支持直接输入 Token，或使用 `K` 单位（`1K = 1000 Token`）；保存到后端时
   统一换算为整数 Token，因此不改变原有的分段边界和计费规则。
@@ -142,7 +142,7 @@ uv run uvicorn ai_gateway.main:app --host 127.0.0.1 --port 8000 --reload
 curl --fail http://127.0.0.1:8000/health
 ```
 
-`/health` 仅在 MySQL 可达时返回 `200 {"status":"ok"}`。数据库需执行 `alembic upgrade head` 至 `0034`；
+`/health` 仅在 MySQL 可达时返回 `200 {"status":"ok"}`。数据库需执行 `alembic upgrade head` 至 `0035`；
 本次迁移会按现有路由补齐供应商模型关联，保留路由 ID、权重和运行状态，内部价格保持未配置。
 
 ### 管理控制台开发
@@ -170,13 +170,13 @@ uv run uvicorn ai_gateway.main:app --host 127.0.0.1 --port 8000
 
 公共模型网关仍在 `8000` 端口；编译后的控制台使用同源，不需要单独的生产 Node 进程。`5173` 端口仅用于 Vite 开发服务器。
 
-所有已登录用户都可浏览启用中的模型和别名、管理自己的 API Key，并访问账户安全设置。普通用户的
+所有已登录用户都可浏览启用中的公共模型、管理自己的 API Key，并访问账户安全设置。普通用户的
 Key 可授权全部模型或指定启用模型，不能选择供应商，也不能指定其他所有者。管理员还可使用以下功能：
 
 - 用量、成本、健康状态和资源统计仪表盘；
 - 按供应商、模型和 API Key 的账单趋势与明细；管理员可对比上游成本、用户收费价格和毛利；
 - 供应商协议、凭据、模型同步及供应商模型内部价格/积分管理；
-- 对外模型名称、别名、用户价格和加权路由管理；
+- 对外模型名称、用户价格和加权路由管理；
 - 用户、余额、不可变账本，以及全局和供应商作用域的 API Key 管理；
 - 一次性 API Key 展示，以及明确的复制/下载确认流程；
 - 请求日志筛选、后端游标翻页和脱敏 JSON 详情查看；
@@ -298,7 +298,7 @@ MySQL `max_connections` 应高于该数值乘以网关进程数后的结果，�
 ## 获取网关 API Key
 
 普通用户登录控制台后，可在“接口密钥”页面创建和管理自己的 Key，并在“可用模型”页面查看可授权的
-模型。管理员还可使用管理 API 创建用户、提供商、模型、别名、路由、任意用户的 API Key 和余额调整。
+模型。管理员还可使用管理 API 创建用户、提供商、公共模型、路由、任意用户的 API Key 和余额调整。
 `/docs` 的交互式 API 文档列出了所有字段。只有 API Key 创建或轮换响应会包含原始密钥；请立即保存。
 
 ```bash
@@ -314,10 +314,10 @@ export ADMIN_TOKEN="$({
 
 ```bash
 export GATEWAY_API_KEY='sk-gw-replace-me'
-export MODEL_ALIAS='friendly-chat'
+export PUBLIC_MODEL='friendly-chat'
 ```
 
-别名在入站时被接受，并在向提供商发起请求或 WebSocket 握手之前被重写为所选的 `ModelRoute.upstream_model`。
+公共模型名在入站时被接受，并在向提供商发起请求或 WebSocket 握手之前被重写为所选的 `ModelRoute.upstream_model`。
 
 ## OpenAI 兼容的 HTTP 和 SSE
 
@@ -350,7 +350,7 @@ with TypeSafeClient(base_url="https://gateway.example") as client:
 curl --fail "$GATEWAY_URL/v1/chat/completions" \
   -H "Authorization: Bearer $GATEWAY_API_KEY" \
   -H 'content-type: application/json' \
-  -d "{\"model\":\"$MODEL_ALIAS\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}],\"max_tokens\":128}"
+  -d "{\"model\":\"$PUBLIC_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}],\"max_tokens\":128}"
 ```
 
 流式：
@@ -359,7 +359,7 @@ curl --fail "$GATEWAY_URL/v1/chat/completions" \
 curl --no-buffer --fail "$GATEWAY_URL/v1/chat/completions" \
   -H "Authorization: Bearer $GATEWAY_API_KEY" \
   -H 'content-type: application/json' \
-  -d "{\"model\":\"$MODEL_ALIAS\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}],\"max_tokens\":128,\"stream\":true}"
+  -d "{\"model\":\"$PUBLIC_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}],\"max_tokens\":128,\"stream\":true}"
 ```
 
 ## Claude 兼容的 HTTP 和 SSE
@@ -380,7 +380,7 @@ curl --fail "$ANTHROPIC_BASE_URL/v1/messages" \
   -H "x-api-key: $GATEWAY_API_KEY" \
   -H 'anthropic-version: 2023-06-01' \
   -H 'content-type: application/json' \
-  -d "{\"model\":\"$MODEL_ALIAS\",\"max_tokens\":128,\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
+  -d "{\"model\":\"$PUBLIC_MODEL\",\"max_tokens\":128,\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
 ```
 
 流式：
@@ -390,7 +390,7 @@ curl --no-buffer --fail "$ANTHROPIC_BASE_URL/v1/messages" \
   -H "x-api-key: $GATEWAY_API_KEY" \
   -H 'anthropic-version: 2023-06-01' \
   -H 'content-type: application/json' \
-  -d "{\"model\":\"$MODEL_ALIAS\",\"max_tokens\":128,\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
+  -d "{\"model\":\"$PUBLIC_MODEL\",\"max_tokens\":128,\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
 ```
 
 ## Gemini 兼容的 HTTP 和 SSE
@@ -398,7 +398,7 @@ curl --no-buffer --fail "$ANTHROPIC_BASE_URL/v1/messages" \
 非流式：
 
 ```bash
-curl --fail "$GATEWAY_URL/v1beta/models/$MODEL_ALIAS:generateContent" \
+curl --fail "$GATEWAY_URL/v1beta/models/$PUBLIC_MODEL:generateContent" \
   -H "x-goog-api-key: $GATEWAY_API_KEY" \
   -H 'content-type: application/json' \
   -d '{"contents":[{"role":"user","parts":[{"text":"Hello"}]}],"generationConfig":{"maxOutputTokens":128}}'
@@ -408,7 +408,7 @@ curl --fail "$GATEWAY_URL/v1beta/models/$MODEL_ALIAS:generateContent" \
 
 ```bash
 curl --no-buffer --fail \
-  "$GATEWAY_URL/v1beta/models/$MODEL_ALIAS:streamGenerateContent?alt=sse" \
+  "$GATEWAY_URL/v1beta/models/$PUBLIC_MODEL:streamGenerateContent?alt=sse" \
   -H "x-goog-api-key: $GATEWAY_API_KEY" \
   -H 'content-type: application/json' \
   -d '{"contents":[{"role":"user","parts":[{"text":"Hello"}]}],"generationConfig":{"maxOutputTokens":128}}'
@@ -422,7 +422,7 @@ curl --no-buffer --fail \
 websocat \
   -H="Authorization: Bearer $GATEWAY_API_KEY" \
   -H='Sec-WebSocket-Protocol: realtime' \
-  "ws://127.0.0.1:8000/v1/realtime?model=$MODEL_ALIAS"
+  "ws://127.0.0.1:8000/v1/realtime?model=$PUBLIC_MODEL"
 ```
 
 然后发送如下帧：

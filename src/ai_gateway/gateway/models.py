@@ -7,9 +7,13 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import and_, false, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from ai_gateway.auth.api_key import ApiKeyPrincipal, authenticate_api_key, extract_api_key
+from ai_gateway.auth.api_key import (
+    ApiKeyPrincipal,
+    authenticate_api_key,
+    extract_api_key,
+    model_provider_scope_condition,
+)
 from ai_gateway.catalog.repository import ModelNotFound
 from ai_gateway.core.enums import ApiKeyScope, ModelType, Protocol
 from ai_gateway.db.models import Model, ModelRoute, Provider, ProviderProtocol
@@ -24,16 +28,13 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 @dataclass(frozen=True, slots=True)
 class SelectableModel:
     selectable_id: str
-    canonical_name: str | None
     display_name: str
     model_types: list[ModelType] | None = None
     model_type: ModelType | None = None
 
     @property
     def metadata(self) -> dict[str, str]:
-        if self.canonical_name is None or self.selectable_id == self.canonical_name:
-            return {}
-        return {"canonical_model": self.canonical_name}
+        return {}
 
 
 @router.get("/v1/models")
@@ -157,47 +158,22 @@ async def _list_selectable_models(
             ProviderProtocol.protocol == protocol,
             _scope_condition(principal),
         )
-        .options(selectinload(Model.aliases))
         .distinct()
         .order_by(Model.id)
     )
     models = (await session.scalars(query)).all()
-    targets_by_key: dict[str, tuple[str, dict[int, Model]]] = {}
-    for model in models:
-        names = [model.canonical_name]
-        names.extend(alias.alias for alias in model.aliases if alias.enabled)
-        for name in names:
-            key = _selector_key(name)
-            selector = targets_by_key.get(key)
-            if selector is None:
-                targets_by_key[key] = (name, {model.id: model})
-            else:
-                selector[1][model.id] = model
-
-    selectable: list[SelectableModel] = []
-    for name, targets_by_id in targets_by_key.values():
-        targets = list(targets_by_id.values())
-        if len(targets) == 1:
-            target = targets[0]
-            canonical_name = target.canonical_name
-            display_name = target.display_name
-            model_types = target.model_types
-            model_type = target.model_type
-        else:
-            canonical_name = None
-            display_name = name
-            model_types = None
-            model_type = None
-        selectable.append(
+    return sorted(
+        (
             SelectableModel(
-                selectable_id=name,
-                canonical_name=canonical_name,
-                display_name=display_name,
-                model_types=model_types,
-                model_type=model_type,
+                selectable_id=model.canonical_name,
+                display_name=model.display_name,
+                model_types=model.model_types,
+                model_type=model.model_type,
             )
-        )
-    return sorted(selectable, key=lambda item: item.selectable_id)
+            for model in models
+        ),
+        key=lambda item: item.selectable_id,
+    )
 
 
 def _selector_key(name: str) -> str:
@@ -213,9 +189,10 @@ def _scope_condition(principal: ApiKeyPrincipal) -> Any:
     model_allowed = Model.id.in_(principal.model_ids) if principal.model_ids else false()
     if principal.scope is ApiKeyScope.PROVIDERS:
         return provider_allowed
+    provider_model_scope = model_provider_scope_condition(ModelRoute, principal)
     if principal.scope is ApiKeyScope.MODELS:
-        return model_allowed
-    return and_(provider_allowed, model_allowed)
+        return and_(model_allowed, provider_model_scope)
+    return and_(provider_allowed, model_allowed, provider_model_scope)
 
 
 def _openai_model(model: SelectableModel) -> dict[str, Any]:

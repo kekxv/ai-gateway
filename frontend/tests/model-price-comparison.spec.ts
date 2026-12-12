@@ -10,7 +10,7 @@ const model: ModelResponse = {
   id: 1, canonical_name: 'gpt', display_name: 'GPT', category: 'openai',
   input_price_per_million: '2', output_price_per_million: '8',
   cache_read_price_per_million: '0.5', cache_write_price_per_million: '1',
-  enabled: true, aliases: [], routing_strategy: 'weighted_random', price_multiplier: 2,
+  enabled: true, routing_strategy: 'weighted_random', price_multiplier: 2,
   created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z',
   price_tiers: [{ id: 4, max_input_tokens: null, input_price_per_million: '3', output_price_per_million: '10', cache_read_price_per_million: '1', cache_write_price_per_million: '2' }],
   time_price_rules: [{ id: 5, weekdays: [0], start_time: '08:00:00', end_time: '09:00:00', input_price_per_million: '1', output_price_per_million: '4', cache_read_price_per_million: '0', cache_write_price_per_million: '0' }],

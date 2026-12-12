@@ -6,7 +6,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ai_gateway.catalog.repository import CatalogRepository
+from ai_gateway.catalog.repository import CatalogRepository, ModelNotFound
 from ai_gateway.core.enums import Protocol, RouteRuntimeState
 from ai_gateway.core.security import decrypt_secret
 from ai_gateway.db.models import ModelRoute, Provider, RequestLog, User
@@ -51,7 +51,6 @@ async def _create_model(
     admin_client: AsyncClient,
     *,
     canonical_name: str = "gpt-4.1-mini",
-    aliases: list[str] | None = None,
 ) -> dict[str, object]:
     response = await admin_client.post(
         "/admin/models",
@@ -63,7 +62,6 @@ async def _create_model(
             "cache_read_price_per_million": "0.03000000",
             "cache_write_price_per_million": "0.18000000",
             "enabled": True,
-            "aliases": aliases if aliases is not None else ["fast-chat"],
             "routing_strategy": "weighted_random",
         },
     )
@@ -462,7 +460,6 @@ async def test_model_prices_are_non_negative_with_at_most_eight_decimal_places(
         "output_price_per_million": "0",
         "cache_read_price_per_million": "0",
         "cache_write_price_per_million": "0",
-        "aliases": [],
     }
     payload[field] = value
 
@@ -536,7 +533,7 @@ async def test_route_associates_provider_and_rejects_provider_without_protocols(
     assert invalid.json()["detail"]["code"] == "invalid_route_reference"
 
 
-async def test_provider_native_upstream_model_may_equal_an_alias(
+async def test_provider_native_upstream_name_is_not_a_public_model(
     admin_client: AsyncClient,
     session: AsyncSession,
 ) -> None:
@@ -558,18 +555,16 @@ async def test_provider_native_upstream_model_may_equal_an_alias(
     stored = await session.get(ModelRoute, created.json()["id"])
     assert stored is not None
     assert stored.upstream_model == "fast-chat"
-    resolved = await CatalogRepository(session).resolve_model("fast-chat")
-    assert resolved.model_id == model["id"]
-    assert resolved.requested_name == "fast-chat"
-    assert resolved.canonical_name == "gpt-4.1-mini"
+    with pytest.raises(ModelNotFound):
+        await CatalogRepository(session).resolve_model("fast-chat")
 
 
-async def test_alias_may_be_added_after_matching_upstream_route_exists(
+async def test_alias_update_is_rejected_and_keeps_upstream_route(
     admin_client: AsyncClient,
     session: AsyncSession,
 ) -> None:
     provider = await _create_provider(admin_client)
-    model = await _create_model(admin_client, aliases=[])
+    model = await _create_model(admin_client)
     created = await admin_client.post(
         "/admin/model-routes",
         json={
@@ -585,15 +580,15 @@ async def test_alias_may_be_added_after_matching_upstream_route_exists(
         json={"aliases": ["shared-native-name"]},
     )
 
-    assert updated.status_code == 200, updated.text
+    assert updated.status_code == 422, updated.text
     stored = await session.get(ModelRoute, created.json()["id"])
     assert stored is not None
     assert stored.upstream_model == "shared-native-name"
-    resolved = await CatalogRepository(session).resolve_model("shared-native-name")
-    assert resolved.model_id == model["id"]
+    with pytest.raises(ModelNotFound):
+        await CatalogRepository(session).resolve_model("shared-native-name")
 
 
-async def test_model_alias_and_route_relations_can_be_updated(
+async def test_model_name_and_route_relations_can_be_updated(
     admin_client: AsyncClient,
     session: AsyncSession,
 ) -> None:
@@ -612,7 +607,7 @@ async def test_model_alias_and_route_relations_can_be_updated(
 
     updated_model = await admin_client.patch(
         f"/admin/models/{model['id']}",
-        json={"aliases": [{"alias": "quick-chat", "enabled": False}]},
+        json={"canonical_name": "quick-chat"},
     )
     updated_route = await admin_client.patch(
         f"/admin/model-routes/{route.json()['id']}",
@@ -620,9 +615,7 @@ async def test_model_alias_and_route_relations_can_be_updated(
     )
 
     assert updated_model.status_code == updated_route.status_code == 200
-    assert updated_model.json()["aliases"] == [
-        {"id": updated_model.json()["aliases"][0]["id"], "alias": "quick-chat", "enabled": False}
-    ]
+    assert updated_model.json()["canonical_name"] == "quick-chat"
     assert updated_route.json()["upstream_model"] == "native-revision"
     assert updated_route.json()["weight"] == 999
     assert updated_route.json()["enabled"] is False

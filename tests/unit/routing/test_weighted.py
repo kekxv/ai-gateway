@@ -13,7 +13,7 @@ from ai_gateway.auth.api_key import ApiKeyPrincipal
 from ai_gateway.catalog.repository import CatalogRepository, ModelNotFound
 from ai_gateway.catalog.schemas import ResolvedModel
 from ai_gateway.core.enums import ApiKeyScope, Protocol, RouteRuntimeState
-from ai_gateway.db.models import Model, ModelAlias, ModelRoute, Provider, ProviderProtocol
+from ai_gateway.db.models import Model, ModelRoute, Provider, ProviderProtocol
 from ai_gateway.routing.service import Router, choose_weighted_route, lowest_cost_candidates
 from ai_gateway.routing.types import NoRouteAvailable, RouteCandidate
 
@@ -120,18 +120,12 @@ async def _add_route(
     )
 
 
-async def _add_shared_alias_routes(
+async def _add_multi_provider_routes(
     session: AsyncSession,
 ) -> tuple[ResolvedModel, ModelRoute, ModelRoute]:
     model_a = Model(
-        canonical_name="shared-weighted-a",
+        canonical_name="shared-chat",
         display_name="Shared Weighted A",
-        aliases=[ModelAlias(alias="shared-chat", enabled=True)],
-    )
-    model_b = Model(
-        canonical_name="shared-weighted-b",
-        display_name="Shared Weighted B",
-        aliases=[ModelAlias(alias="shared-chat", enabled=True)],
     )
     provider_a = Provider(name="shared-provider-a", credential_encrypted=b"secret-a")
     provider_b = Provider(name="shared-provider-b", credential_encrypted=b"secret-b")
@@ -142,7 +136,7 @@ async def _add_shared_alias_routes(
         weight=1,
     )
     route_b = ModelRoute(
-        model=model_b,
+        model=model_a,
         provider=provider_b,
         upstream_model="shared-upstream-b",
         weight=3,
@@ -168,10 +162,10 @@ async def _add_shared_alias_routes(
     return resolved, route_a, route_b
 
 
-async def test_shared_alias_weights_routes_across_all_target_models(
+async def test_public_model_weights_routes_across_providers(
     session: AsyncSession,
 ) -> None:
-    resolved, _, route_b = await _add_shared_alias_routes(session)
+    resolved, _, route_b = await _add_multi_provider_routes(session)
     router = Router(session, rng=random.Random(20260721))
 
     model_b_count = 0
@@ -181,18 +175,17 @@ async def test_shared_alias_weights_routes_across_all_target_models(
             principal(),
             required_protocol=Protocol.OPENAI,
         )
-        model_b_count += selected.model_id == route_b.model_id
+        model_b_count += selected.route_id == route_b.id
 
     assert 0.70 <= model_b_count / 400 <= 0.80
 
 
-async def test_disabled_alias_is_not_resolved_while_canonical_name_stays_available(
+async def test_unknown_name_is_not_resolved_while_canonical_name_stays_available(
     session: AsyncSession,
 ) -> None:
     model = Model(
         canonical_name="canonical-disabled-alias",
         display_name="Canonical",
-        aliases=[ModelAlias(alias="temporarily-disabled-alias", enabled=False)],
     )
     session.add(model)
     await session.flush()
@@ -204,13 +197,10 @@ async def test_disabled_alias_is_not_resolved_while_canonical_name_stays_availab
     assert resolved.model_id == model.id
 
 
-async def test_disabling_one_shared_alias_or_route_still_allows_other_enabled_target(
+async def test_disabling_one_route_still_allows_other_enabled_provider(
     session: AsyncSession,
 ) -> None:
-    resolved, route_a, route_b = await _add_shared_alias_routes(session)
-    # The same alias can deliberately target multiple models. Disabling one
-    # model's alias association does not disable the other association.
-    route_a.model.aliases[0].enabled = False
+    resolved, route_a, route_b = await _add_multi_provider_routes(session)
     route_a.enabled = False
     await session.flush()
 
@@ -226,7 +216,7 @@ async def test_disabling_one_shared_alias_or_route_still_allows_other_enabled_ta
 async def test_router_selects_lowest_cost_before_applying_route_weight(
     session: AsyncSession,
 ) -> None:
-    resolved, route_a, route_b = await _add_shared_alias_routes(session)
+    resolved, route_a, route_b = await _add_multi_provider_routes(session)
     expensive_provider = await session.get(Provider, route_b.provider_id)
     cheap_provider = await session.get(Provider, route_a.provider_id)
     assert expensive_provider is not None
@@ -247,7 +237,7 @@ async def test_router_selects_lowest_cost_before_applying_route_weight(
 async def test_router_prefers_bound_provider_over_lower_cost_provider(
     session: AsyncSession,
 ) -> None:
-    resolved, cheap_route, bound_route = await _add_shared_alias_routes(session)
+    resolved, cheap_route, bound_route = await _add_multi_provider_routes(session)
     cheap_provider = await session.get(Provider, cheap_route.provider_id)
     bound_provider = await session.get(Provider, bound_route.provider_id)
     assert cheap_provider is not None
@@ -269,7 +259,7 @@ async def test_router_prefers_bound_provider_over_lower_cost_provider(
 async def test_router_reassigns_when_bound_provider_is_dynamically_disabled(
     session: AsyncSession,
 ) -> None:
-    resolved, replacement_route, bound_route = await _add_shared_alias_routes(session)
+    resolved, replacement_route, bound_route = await _add_multi_provider_routes(session)
     bound_route.runtime_state = RouteRuntimeState.OPEN
     bound_route.disabled_until = datetime.now() + timedelta(minutes=5)
     await session.flush()
@@ -288,7 +278,7 @@ async def test_router_uses_next_cost_tier_when_lowest_cost_half_open_probe_is_un
     session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    resolved, cheap_route, expensive_route = await _add_shared_alias_routes(session)
+    resolved, cheap_route, expensive_route = await _add_multi_provider_routes(session)
     cheap_provider = await session.get(Provider, cheap_route.provider_id)
     expensive_provider = await session.get(Provider, expensive_route.provider_id)
     assert cheap_provider is not None
@@ -315,14 +305,14 @@ async def test_router_uses_next_cost_tier_when_lowest_cost_half_open_probe_is_un
     assert selected.route_id == expensive_route.id
 
 
-async def test_shared_alias_honors_model_scope_across_candidates_and_diagnostics(
+async def test_converted_model_provider_scope_limits_candidates_and_diagnostics(
     session: AsyncSession,
 ) -> None:
-    resolved, route_a, route_b = await _add_shared_alias_routes(session)
+    resolved, route_a, route_b = await _add_multi_provider_routes(session)
     router = Router(session, rng=random.Random(7))
-    model_b_principal = principal(
-        ApiKeyScope.MODELS,
-        model_ids=frozenset({route_b.model_id}),
+    model_b_principal = replace(
+        principal(ApiKeyScope.MODELS, model_ids=frozenset({route_b.model_id})),
+        model_provider_scopes=frozenset({(route_b.model_id, route_b.provider_id)}),
     )
 
     assert await router.has_eligible_route(resolved, model_b_principal) is True

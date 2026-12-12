@@ -112,6 +112,7 @@ def test_exports_only_selected_user_catalog_graph(tmp_path: Path) -> None:
 
     assert [provider["name"] for provider in bundle["providers"]] == ["selected-provider"]
     assert [model["canonical_name"] for model in bundle["models"]] == [
+        "selected-alias",
         "selected-channel-model",
         "selected-direct-model",
     ]
@@ -280,32 +281,21 @@ def test_include_unowned_follows_channels_bound_to_an_unowned_api_key(tmp_path: 
     assert "other-model" in [model["canonical_name"] for model in bundle["models"]]
 
 
-def test_deduplicates_model_aliases_but_rejects_cross_model_alias_conflicts(tmp_path: Path) -> None:
-    """Allowing an alias to resolve to two imported models makes model routing ambiguous."""
+def test_promotes_and_deduplicates_shared_legacy_aliases(tmp_path: Path) -> None:
     database_path = tmp_path / "legacy.sqlite"
     _legacy_database(database_path)
     connection = sqlite3.connect(database_path)
     connection.executemany(
         'INSERT INTO "ModelAlias" ("modelId", alias) VALUES (?, ?)',
-        [(1001, "fast"), (1001, "fast"), (1000, "fast")],
+        [(1001, "fast"), (1001, "FAST"), (1000, "fast")],
     )
     connection.commit()
     connection.close()
-    exporter = _exporter_module()
-
-    with pytest.raises(exporter.LegacyExportError, match="Alias .*fast"):
-        exporter.export_legacy_catalog(database_path, "1", False, False)
-
-    connection = sqlite3.connect(database_path)
-    connection.execute('DELETE FROM "ModelAlias" WHERE "modelId" = 1000 AND alias = ?', ("fast",))
-    connection.commit()
-    connection.close()
-    bundle = exporter.export_legacy_catalog(database_path, "1", False, False)
-    model = next(
-        item for item in bundle["models"] if item["canonical_name"] == "selected-direct-model"
-    )
-
-    assert model["aliases"] == [{"alias": "fast", "enabled": True}]
+    bundle = _exporter_module().export_legacy_catalog(database_path, "1", False, False)
+    fast = [item for item in bundle["models"] if item["canonical_name"].casefold() == "fast"]
+    assert len(fast) == 1
+    assert fast[0]["routes"][0]["upstream_model"] == "selected-channel-model"
+    assert all("aliases" not in item for item in bundle["models"])
 
 
 def test_exports_valid_routes_with_legacy_model_name_and_rejects_invalid_weight(
@@ -350,8 +340,9 @@ def test_rejects_duplicate_selected_provider_names(tmp_path: Path) -> None:
         exporter.export_legacy_catalog(database_path, "1", False, False)
 
 
-def test_rejects_alias_equal_to_another_selected_model_canonical_name(tmp_path: Path) -> None:
-    """An alias matching a canonical name makes the Task 1 import catalog ambiguous."""
+def test_legacy_alias_uses_existing_canonical_model_without_overwriting_prices(
+    tmp_path: Path,
+) -> None:
     database_path = tmp_path / "legacy.sqlite"
     _legacy_database(database_path)
     connection = sqlite3.connect(database_path)
@@ -359,13 +350,16 @@ def test_rejects_alias_equal_to_another_selected_model_canonical_name(tmp_path: 
         'INSERT INTO "ModelAlias" ("modelId", alias) VALUES (?, ?)',
         (1000, "selected-direct-model"),
     )
+    connection.execute('UPDATE "Model" SET "inputTokenPrice" = 50 WHERE id = 1001')
     connection.commit()
     connection.close()
-
-    exporter = _exporter_module()
-
-    with pytest.raises(exporter.LegacyExportError, match="Alias conflict"):
-        exporter.export_legacy_catalog(database_path, "1", False, False)
+    bundle = _exporter_module().export_legacy_catalog(database_path, "1", False, False)
+    targets = [
+        item for item in bundle["models"] if item["canonical_name"] == "selected-direct-model"
+    ]
+    assert len(targets) == 1
+    assert targets[0]["input_price_per_million"] == "5"
+    assert targets[0]["routes"][0]["upstream_model"] == "selected-channel-model"
 
 
 def test_rejects_unsupported_legacy_provider_protocol(tmp_path: Path) -> None:
@@ -452,7 +446,7 @@ def test_cli_writes_private_catalog_output_without_printing_secrets(
     assert output_bundle["providers"][0]["credential"] == {"api_key": "legacy-secret"}
     assert output_path.stat().st_mode & 0o777 == 0o600
     captured = capsys.readouterr()
-    assert "Exported 1 provider(s) and 2 model(s)" in captured.out
+    assert "Exported 1 provider(s) and 3 model(s)" in captured.out
     assert "legacy-secret" not in captured.out
     assert captured.err == ""
 

@@ -3,7 +3,7 @@
 **[English](README.md)** | **[中文](README.zh-CN.md)**
 
 Lean AI Gateway is a focused, multi-provider AI gateway for OpenAI, Claude, and Gemini
-HTTP/SSE protocols plus OpenAI Realtime and Gemini Live WebSockets. It provides model aliases,
+HTTP/SSE protocols plus OpenAI Realtime and Gemini Live WebSockets. It provides independent public models,
 weighted routes, API-key scoping, MySQL-backed route health, exact `Decimal` billing, and
 GZIP-compressed redacted audit logs without Redis, Celery, or Kafka.
 
@@ -20,9 +20,10 @@ scale containers horizontally.
   automatic failover away from unhealthy routes.
 - Providers with multiple protocols, optional model discovery, HTTP/HTTPS proxy support, and
   `NO_PROXY` rules for hosts, ports, IPv4/IPv6 addresses, and CIDR ranges.
-- Canonical models, aliases, exact per-million-token pricing, and provider-specific
-  `upstream_model` rewriting. Aliases are returned by model discovery but are never forwarded
-  upstream as provider model names.
+- Independent public models, exact per-million-token pricing, and provider-specific
+  `upstream_model` rewriting. Each public model has a unique name and may route to multiple
+  provider models. Migration `0035` converts legacy aliases to independent public models;
+  alias editing is no longer available.
 - Independently managed API keys scoped to all resources, selected providers, selected models,
   or both provider and model sets.
 - Public registration with an exactly-once first administrator, JWT access/refresh
@@ -194,14 +195,14 @@ The public model gateway remains on port `8000`; the compiled console uses the s
 does not require a separate production Node process. Port `5173` is only the Vite development
 server.
 
-All authenticated users can browse enabled models and aliases, manage only their own API keys,
+All authenticated users can browse enabled public models, manage only their own API keys,
 and access account security settings. Regular-user keys may cover all models or a selected enabled
 model set; they cannot select providers or another owner. Administrator accounts additionally have:
 
 - dashboard usage, cost, health, and resource summaries;
 - billing trends and breakdowns by provider, model, and API key; administrators can compare
   upstream cost, billed user price, and gross profit;
-- provider protocols, credentials, model synchronization, models, aliases, and weighted routes,
+- provider protocols, credentials, model synchronization, public models and weighted routes,
   including selected-model price comparison and Token/`K` tier-limit editing;
 - users, balances, immutable ledger entries, and global/provider-scoped API-key management;
 - one-time API-key display with explicit copy/download acknowledgement;
@@ -345,7 +346,7 @@ starting the new application version.
 
 ## Obtain a gateway API key
 
-Register or log in as the administrator, then use the admin APIs to create a user, provider, model, alias,
+Register or log in as the administrator, then use the admin APIs to create a user, provider, public model,
 route, API key, and balance adjustment. The interactive API schema at `/docs` lists every field.
 Only the API-key create or rotate response contains the raw key; store it immediately.
 
@@ -362,10 +363,10 @@ The examples below assume provisioning is complete:
 
 ```bash
 export GATEWAY_API_KEY='sk-gw-replace-me'
-export MODEL_ALIAS='friendly-chat'
+export PUBLIC_MODEL='friendly-chat'
 ```
 
-Aliases are accepted inbound and rewritten to the selected `ModelRoute.upstream_model` before
+Public model names are accepted inbound and rewritten to the selected `ModelRoute.upstream_model` before
 the provider request or WebSocket handshake.
 
 ## OpenAI-compatible HTTP and SSE
@@ -376,7 +377,7 @@ Non-streaming:
 curl --fail "$GATEWAY_URL/v1/chat/completions" \
   -H "Authorization: Bearer $GATEWAY_API_KEY" \
   -H 'content-type: application/json' \
-  -d "{\"model\":\"$MODEL_ALIAS\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}],\"max_tokens\":128}"
+  -d "{\"model\":\"$PUBLIC_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}],\"max_tokens\":128}"
 ```
 
 Streaming:
@@ -385,7 +386,7 @@ Streaming:
 curl --no-buffer --fail "$GATEWAY_URL/v1/chat/completions" \
   -H "Authorization: Bearer $GATEWAY_API_KEY" \
   -H 'content-type: application/json' \
-  -d "{\"model\":\"$MODEL_ALIAS\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}],\"max_tokens\":128,\"stream\":true}"
+  -d "{\"model\":\"$PUBLIC_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}],\"max_tokens\":128,\"stream\":true}"
 ```
 
 ## Claude-compatible HTTP and SSE
@@ -407,7 +408,7 @@ curl --fail "$ANTHROPIC_BASE_URL/v1/messages" \
   -H "x-api-key: $GATEWAY_API_KEY" \
   -H 'anthropic-version: 2023-06-01' \
   -H 'content-type: application/json' \
-  -d "{\"model\":\"$MODEL_ALIAS\",\"max_tokens\":128,\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
+  -d "{\"model\":\"$PUBLIC_MODEL\",\"max_tokens\":128,\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
 ```
 
 Streaming:
@@ -417,7 +418,7 @@ curl --no-buffer --fail "$ANTHROPIC_BASE_URL/v1/messages" \
   -H "x-api-key: $GATEWAY_API_KEY" \
   -H 'anthropic-version: 2023-06-01' \
   -H 'content-type: application/json' \
-  -d "{\"model\":\"$MODEL_ALIAS\",\"max_tokens\":128,\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
+  -d "{\"model\":\"$PUBLIC_MODEL\",\"max_tokens\":128,\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
 ```
 
 ## Gemini-compatible HTTP and SSE
@@ -425,7 +426,7 @@ curl --no-buffer --fail "$ANTHROPIC_BASE_URL/v1/messages" \
 Non-streaming:
 
 ```bash
-curl --fail "$GATEWAY_URL/v1beta/models/$MODEL_ALIAS:generateContent" \
+curl --fail "$GATEWAY_URL/v1beta/models/$PUBLIC_MODEL:generateContent" \
   -H "x-goog-api-key: $GATEWAY_API_KEY" \
   -H 'content-type: application/json' \
   -d '{"contents":[{"role":"user","parts":[{"text":"Hello"}]}],"generationConfig":{"maxOutputTokens":128}}'
@@ -435,7 +436,7 @@ Streaming:
 
 ```bash
 curl --no-buffer --fail \
-  "$GATEWAY_URL/v1beta/models/$MODEL_ALIAS:streamGenerateContent?alt=sse" \
+  "$GATEWAY_URL/v1beta/models/$PUBLIC_MODEL:streamGenerateContent?alt=sse" \
   -H "x-goog-api-key: $GATEWAY_API_KEY" \
   -H 'content-type: application/json' \
   -d '{"contents":[{"role":"user","parts":[{"text":"Hello"}]}],"generationConfig":{"maxOutputTokens":128}}'
@@ -449,7 +450,7 @@ Using `websocat`:
 websocat \
   -H="Authorization: Bearer $GATEWAY_API_KEY" \
   -H='Sec-WebSocket-Protocol: realtime' \
-  "ws://127.0.0.1:8000/v1/realtime?model=$MODEL_ALIAS"
+  "ws://127.0.0.1:8000/v1/realtime?model=$PUBLIC_MODEL"
 ```
 
 Then send a frame such as:

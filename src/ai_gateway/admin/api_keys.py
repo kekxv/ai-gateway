@@ -7,7 +7,7 @@ from typing import Annotated, Literal, NoReturn
 
 from fastapi import APIRouter, Depends, Response, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -15,7 +15,15 @@ from ai_gateway.auth.dependencies import admin_user, current_user
 from ai_gateway.auth.service import raise_auth_error
 from ai_gateway.core.datetime import UtcDatetime
 from ai_gateway.core.enums import ApiKeyScope
-from ai_gateway.db.models import ApiKey, ApiKeyModel, ApiKeyProvider, Model, Provider, User
+from ai_gateway.db.models import (
+    ApiKey,
+    ApiKeyModel,
+    ApiKeyModelProviderScope,
+    ApiKeyProvider,
+    Model,
+    Provider,
+    User,
+)
 from ai_gateway.db.session import get_session
 
 router = APIRouter(prefix="/admin/api-keys", tags=["admin-api-keys"])
@@ -171,6 +179,11 @@ async def update_api_key(
             ApiKeyProvider(provider_id=provider_id) for provider_id in sorted(provider_ids)
         ]
     if payload.model_ids is not None:
+        await session.execute(
+            delete(ApiKeyModelProviderScope).where(
+                ApiKeyModelProviderScope.api_key_id == api_key.id
+            )
+        )
         api_key.model_links = [ApiKeyModel(model_id=model_id) for model_id in sorted(model_ids)]
     await session.flush()
     response = _api_key_response(api_key)
@@ -274,8 +287,18 @@ async def update_own_api_key(
         )
         await _validate_self_model_ids(session, model_ids)
         if payload.model_ids is not None or payload.scope is not None:
+            await session.execute(
+                delete(ApiKeyModelProviderScope).where(
+                    ApiKeyModelProviderScope.api_key_id == api_key.id
+                )
+            )
             api_key.model_links = [ApiKeyModel(model_id=model_id) for model_id in sorted(model_ids)]
     elif target_scope is ApiKeyScope.ALL:
+        await session.execute(
+            delete(ApiKeyModelProviderScope).where(
+                ApiKeyModelProviderScope.api_key_id == api_key.id
+            )
+        )
         api_key.model_links = []
     elif payload.model_ids is not None:
         _raise_invalid_self_scope()
@@ -336,6 +359,21 @@ async def _rotate_locked_api_key(
     )
     session.add(replacement)
     await session.flush()
+    scopes = (
+        await session.scalars(
+            select(ApiKeyModelProviderScope).where(
+                ApiKeyModelProviderScope.api_key_id == old_key.id
+            )
+        )
+    ).all()
+    session.add_all(
+        ApiKeyModelProviderScope(
+            api_key_id=replacement.id,
+            model_id=scope.model_id,
+            provider_id=scope.provider_id,
+        )
+        for scope in scopes
+    )
     await session.refresh(replacement, attribute_names=["created_at"])
     response = _created_response(replacement, raw_key)
     await session.commit()
