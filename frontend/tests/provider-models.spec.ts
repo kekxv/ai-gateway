@@ -1,6 +1,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
+import { ElDialog } from 'element-plus'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { ProviderModel } from '@/api/types'
@@ -8,7 +9,7 @@ import ProviderModelsView from '@/views/ProviderModelsView.vue'
 
 const internalModel: ProviderModel = {
   id: 71, provider_id: 11, upstream_name: 'native-chat', display_name: '内部聊天模型',
-  pricing_unit: 'points', model_types: ['text'], pi_context_window: 128000,
+  pricing_unit: 'points', model_types: ['text', 'image', 'audio'], pi_context_window: 128000,
   pi_max_tokens: 16000, pi_reasoning: true,
   input_price_per_million: '1.12345678', output_price_per_million: '2',
   cache_read_price_per_million: null, cache_write_price_per_million: null,
@@ -48,6 +49,9 @@ describe('供应商模型内部配置', () => {
     expect(wrapper.text()).not.toContain('售价')
     expect(wrapper.find('[aria-label="供应商模型显示方式"]').exists()).toBe(true)
     expect(wrapper.find('table.models-table').exists()).toBe(true)
+    expect(wrapper.get('[data-test="provider-model-row-71"]').text()).toContain('图像理解')
+    expect(wrapper.get('[data-test="provider-model-row-71"]').text()).toContain('缓存读取')
+    expect(wrapper.get('[data-test="provider-model-row-71"]').text()).toContain('16,000')
     wrapper.unmount()
   })
 
@@ -58,12 +62,15 @@ describe('供应商模型内部配置', () => {
     expect(localStorage.getItem('gateway.provider-models.view')).toBe('card')
     await wrapper.get('input[aria-label="搜索上游模型"]').setValue('内部聊天')
     expect(wrapper.text()).toContain('native-chat')
+    expect(wrapper.get('[data-test="provider-model-card-71"]').text()).toContain('音频')
+    expect(wrapper.get('[data-test="provider-model-card-71"]').text()).toContain('最大输出')
+    expect(wrapper.get('[data-test="provider-model-card-71"]').text()).toContain('12 小时缓存写入')
     await wrapper.get('input[aria-label="搜索上游模型"]').setValue('missing')
     expect(wrapper.text()).toContain('暂无匹配的供应商模型')
     wrapper.unmount()
   })
 
-  it('快速编辑只向内部模型接口提交内部价格与基础信息', async () => {
+  it('在弹窗中多选模型类型并只向内部模型接口提交内部配置', async () => {
     let body: Record<string, unknown> | undefined
     server.use(http.patch('/admin/provider-models/71', async ({ request }) => {
       body = await request.json() as Record<string, unknown>
@@ -71,15 +78,17 @@ describe('供应商模型内部配置', () => {
     }))
     const wrapper = await open()
     await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
+    expect(wrapper.find('[data-test="internal-model-dialog"]').exists()).toBe(true)
+    await wrapper.get('[data-test="model-type-video"]').trigger('click')
     await wrapper.get('[data-test="internal-input_price_per_million"]').setValue('3.00000001')
     await wrapper.get('[data-test="internal-pricing-unit"]').setValue('money')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(body).toMatchObject({ input_price_per_million: '3.00000001', pricing_unit: 'money', pi_context_window: 128000 })
+    expect(body).toMatchObject({ input_price_per_million: '3.00000001', pricing_unit: 'money', pi_context_window: 128000, model_types: ['text', 'image', 'audio', 'video'] })
     expect(body).not.toHaveProperty('upstream_name')
     expect(body).not.toHaveProperty('provider_id')
     expect(body).not.toHaveProperty('id')
-    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.findAllComponents(ElDialog).find(dialog => dialog.props('title') === '配置供应商模型')?.props('modelValue')).toBe(false)
     wrapper.unmount()
   })
 
@@ -143,7 +152,7 @@ describe('供应商模型内部配置', () => {
     await wrapper.get('[data-test="save-public-model"]').trigger('click')
     await flushPromises()
     expect(body).toMatchObject({ canonical_name: 'public-native', input_price_per_million: '3', output_price_per_million: '4', category: 'custom' })
-    expect(wrapper.find('[data-test="public-canonical-name"]').exists()).toBe(false)
+    expect(wrapper.findAllComponents(ElDialog).find(dialog => dialog.props('title') === '创建公共模型并关联')?.props('modelValue')).toBe(false)
     wrapper.unmount()
   })
 

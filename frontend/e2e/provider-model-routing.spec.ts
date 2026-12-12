@@ -62,10 +62,14 @@ async function createProviderAndConfigureModel(
     'edit-provider-model-',
   )
   await providerModelRow.locator('[data-test^="edit-provider-model-"]').click()
-  await page.getByTestId('internal-pricing-unit').selectOption('points')
-  await page.getByTestId('internal-input_price_per_million').fill('7.5')
-  await page.getByTestId('internal-output_price_per_million').fill('15')
-  await page.getByTestId('save-internal-model').click()
+  const configDialog = page.getByRole('dialog', { name: '配置供应商模型' })
+  await expect(configDialog).toBeVisible()
+  await configDialog.getByTestId('model-type-image').click()
+  await configDialog.getByTestId('model-type-audio').click()
+  await configDialog.getByTestId('internal-pricing-unit').selectOption('points')
+  await configDialog.getByTestId('internal-input_price_per_million').fill('7.5')
+  await configDialog.getByTestId('internal-output_price_per_million').fill('15')
+  await configDialog.getByTestId('save-internal-model').click()
   await expect(providerModelRow).toContainText('7.5')
   await expect(providerModelRow).toContainText('15')
   return { providerId, modelId }

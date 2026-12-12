@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
-import { ElButton, ElEmpty, ElIcon, ElInput, ElInputNumber, ElMessage, ElTag } from 'element-plus'
+import { ElButton, ElDialog, ElEmpty, ElIcon, ElInput, ElInputNumber, ElMessage, ElTag } from 'element-plus'
 import { Plus, Search, Setting } from '@element-plus/icons-vue'
 import 'element-plus/theme-chalk/el-button.css'
+import 'element-plus/theme-chalk/el-dialog.css'
 import 'element-plus/theme-chalk/el-input.css'
 import 'element-plus/theme-chalk/el-input-number.css'
 import 'element-plus/theme-chalk/el-tag.css'
@@ -11,7 +12,7 @@ import 'element-plus/theme-chalk/el-empty.css'
 import { createProviderModel, createPublicModelForProviderModel, getProvider, listProviderModels, updateProviderModel } from '@/api/providers'
 import { createModelRoute, listModels, listModelRoutes } from '@/api/models'
 import { ApiError } from '@/api/client'
-import type { ProviderModel, ProviderModelCreate } from '@/api/types'
+import type { ModelType, ProviderModel, ProviderModelCreate } from '@/api/types'
 import PageHeader from '@/components/common/PageHeader.vue'
 import ViewStyleToggle from '@/components/common/ViewStyleToggle.vue'
 import { multiplyDecimals } from '@/utils/decimal'
@@ -43,6 +44,14 @@ let controller = new AbortController()
 let generation = 0
 let publicGeneration = 0
 let publicController: AbortController | undefined
+const modelTypeOptions: { value: ModelType; label: string }[] = [
+  { value: 'text', label: '文本' }, { value: 'image', label: '图像理解' },
+  { value: 'text_to_image', label: '文生图' }, { value: 'audio', label: '音频' },
+  { value: 'video', label: '视频' }, { value: 'embedding', label: '向量' },
+]
+function typeLabel(type: ModelType): string { return modelTypeOptions.find(option => option.value === type)?.label ?? type }
+function tokens(value: number | null): string { return value == null ? '未配置' : new Intl.NumberFormat('zh-CN').format(value) }
+function reasoning(value: boolean | null): string { return value == null ? '未指定' : value ? '支持推理' : '不支持推理' }
 const priceFields = [
   ['input_price_per_million', '输入'], ['output_price_per_million', '输出'],
   ['cache_read_price_per_million', '缓存读取'], ['cache_write_price_per_million', '缓存写入'],
@@ -93,8 +102,9 @@ async function load(): Promise<void> {
   finally { if (requestGeneration === generation) loading.value = false }
 }
 function edit(model: ProviderModel | null): void {
+  publicFormOpen.value = false
   editing.value = model
-  draft.value = model === null ? empty() : { ...model }
+  draft.value = model === null ? empty() : { ...model, model_types: model.model_types ? [...model.model_types] : null }
   formOpen.value = true
   error.value = ''
 }
@@ -212,13 +222,17 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
     <div v-else-if="viewStyle === 'list'" class="models-table-wrap">
       <table class="models-table">
         <thead><tr><th>上游模型</th><th>计价单位</th><th>输入 / 百万 Token</th><th>输出 / 百万 Token</th><th>关联公共模型</th><th>操作</th></tr></thead>
-        <tbody><tr v-for="row in filtered" :key="row.id">
+        <tbody v-for="row in filtered" :key="row.id" :data-test="`provider-model-row-${row.id}`"><tr>
           <th><div class="model-primary">{{ row.upstream_name }}</div><div class="model-secondary">{{ row.display_name || '未设置内部名称' }}</div></th>
           <td><ElTag size="small" :type="row.pricing_unit === 'points' ? 'warning' : 'info'">{{ row.pricing_unit === 'points' ? '积分' : '价格' }}</ElTag></td>
-          <td class="numeric">{{ row.input_price_per_million ?? '未配置' }}</td><td class="numeric">{{ row.output_price_per_million ?? '未配置' }}</td>
+          <td class="numeric">{{ displayPrice(row.input_price_per_million) }}</td><td class="numeric">{{ displayPrice(row.output_price_per_million) }}</td>
           <td><div :data-test="`linked-public-models-${row.id}`" class="linked-list">{{ linkedModels(row.id).join('、') || '未关联公共模型' }}</div><div class="association"><select v-model.number="selectedPublicModels[row.id]" aria-label="选择对外模型"><option :value="null">选择已有模型</option><option v-for="model in publicModels" :key="model.id" :value="model.id">{{ model.display_name }}</option></select><ElButton size="small" :disabled="selectedPublicModels[row.id] == null || associating !== null" :loading="associating === row.id" @click="associate(row.id)">关联</ElButton></div></td>
           <td><div class="row-actions"><ElButton size="small" :data-test="`edit-provider-model-${row.id}`" :disabled="saving" @click="editRow(row)"><ElIcon><Setting /></ElIcon>配置</ElButton><ElButton size="small" type="primary" plain :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row)">创建关联</ElButton></div></td>
-        </tr></tbody>
+        </tr><tr class="model-detail-row"><td colspan="6"><div class="model-detail-content">
+          <div class="model-detail-types"><span class="detail-label">模型类型</span><ElTag v-for="type in row.model_types ?? []" :key="type" size="small" effect="plain">{{ typeLabel(type) }}</ElTag><span v-if="!row.model_types?.length" class="detail-muted">未配置</span></div>
+          <div class="model-detail-meta"><span>上下文 <b>{{ tokens(row.pi_context_window) }}</b></span><span>最大输出 <b>{{ tokens(row.pi_max_tokens) }}</b></span><span>推理 <b>{{ reasoning(row.pi_reasoning) }}</b></span></div>
+          <div class="model-detail-cache"><span v-for="[key, label] in priceFields.slice(2)" :key="key">{{ label }} <b>{{ displayPrice(row[key]) }}</b></span></div>
+        </div></td></tr></tbody>
       </table>
     </div>
     <div v-else class="models-card-grid">
@@ -227,11 +241,12 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
           <div class="upstream-identity"><h3>{{ row.display_name || row.upstream_name }}</h3><code>{{ row.upstream_name }}</code></div>
           <ElTag size="small" :type="row.pricing_unit === 'points' ? 'warning' : 'primary'" effect="light">{{ row.pricing_unit === 'points' ? '积分' : '货币' }}</ElTag>
         </div>
-        <div class="model-capabilities"><span v-if="row.pi_context_window">{{ new Intl.NumberFormat('zh-CN').format(row.pi_context_window) }} 上下文</span><span v-if="row.pi_reasoning">支持推理</span><span v-if="!row.pi_context_window && !row.pi_reasoning">标准上游模型</span></div>
+        <div class="model-capabilities" aria-label="模型类型"><ElTag v-for="type in row.model_types ?? []" :key="type" size="small" effect="plain">{{ typeLabel(type) }}</ElTag><span v-if="!row.model_types?.length">类型未配置</span></div>
+        <div class="model-meta-grid"><div><span>上下文窗口</span><strong>{{ tokens(row.pi_context_window) }}</strong></div><div><span>最大输出</span><strong>{{ tokens(row.pi_max_tokens) }}</strong></div><div><span>推理能力</span><strong>{{ reasoning(row.pi_reasoning) }}</strong></div></div>
         <section class="upstream-pricing" aria-label="供应商模型内部费率">
           <div class="price-caption">内部费率 <span>每百万 Token</span></div>
           <div class="upstream-price-grid"><div><span>输入</span><strong>{{ displayPrice(row.input_price_per_million) }}</strong></div><div><span>输出</span><strong>{{ displayPrice(row.output_price_per_million) }}</strong></div></div>
-          <div class="cache-prices"><span>缓存读取 <b>{{ displayPrice(row.cache_read_price_per_million) }}</b></span><span>缓存写入 <b>{{ displayPrice(row.cache_write_price_per_million) }}</b></span></div>
+          <div class="cache-prices"><span v-for="[key, label] in priceFields.slice(2)" :key="key">{{ label }} <b>{{ displayPrice(row[key]) }}</b></span></div>
         </section>
         <div class="upstream-linked">
           <div class="linked-heading"><span>关联公共模型</span><span>{{ linkedModels(row.id).length }} 个</span></div>
@@ -241,32 +256,33 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
         <div class="row-actions card-footer"><ElButton size="small" :data-test="`edit-provider-model-${row.id}`" :disabled="saving" @click="editRow(row)"><ElIcon><Setting /></ElIcon>快速配置</ElButton><ElButton size="small" type="primary" plain :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row)">创建公共模型并关联</ElButton></div>
       </article>
     </div>
-    <section v-if="formOpen" class="editor" aria-label="内部模型配置">
-      <h2>{{ editing === null ? '添加供应商模型' : '内部模型配置' }}</h2>
-      <form @submit.prevent="save">
+    <ElDialog v-model="formOpen" class="provider-model-config-dialog" :title="editing === null ? '添加供应商模型' : '配置供应商模型'" width="min(94vw, 54rem)" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" :teleported="false" destroy-on-close data-test="internal-model-dialog" @close="error = ''">
+      <div class="dialog-intro"><span class="dialog-intro-icon"><ElIcon><Setting /></ElIcon></span><div><strong>{{ editing?.upstream_name ?? '配置上游模型' }}</strong><p>完善模型能力和供应商侧内部费率，对外价格请在模型管理中设置。</p></div></div>
+      <form class="model-editor-form" @submit.prevent="save">
+        <section class="editor-section"><div class="editor-section-heading"><span>01</span><div><h3>基本信息</h3><p>上游名称、模型类型和上下文能力</p></div></div>
+        <div class="basic-grid">
         <label>上游模型名称<ElInput v-model="draft.upstream_name" :disabled="editing !== null || saving" data-test="internal-upstream-name" /></label>
         <label>内部展示名称<ElInput v-model="draft.display_name" :disabled="saving" /></label>
-        <label>模型类型<select v-model="draft.model_types" multiple :disabled="saving" data-test="internal-model-types"><option value="text">文本</option><option value="image">图像</option><option value="text_to_image">文生图</option><option value="audio">音频</option><option value="video">视频</option><option value="embedding">向量</option></select></label>
-        <div class="basic-grid"><label>上下文窗口<ElInputNumber v-model="draft.pi_context_window" :min="1" :disabled="saving" /></label><label>最大输出 Token<ElInputNumber v-model="draft.pi_max_tokens" :min="1" :disabled="saving" /></label><label>推理能力<select v-model="draft.pi_reasoning" :disabled="saving"><option :value="null">未指定</option><option :value="true">支持</option><option :value="false">不支持</option></select></label></div>
-        <label>计价单位<select v-model="draft.pricing_unit" :disabled="saving" data-test="internal-pricing-unit"><option value="money">价格</option><option value="points">积分</option></select></label>
-        <p>以下均按每百万 Token 配置，留空表示未配置，0 表示免费。</p>
-        <div class="price-grid"><label v-for="[key, title] in priceFields" :key="key">{{ title }}<ElInput v-model="draft[key]" :data-test="`internal-${key}`" :disabled="saving" inputmode="decimal" /></label></div>
-        <ElButton native-type="submit" type="primary" :loading="saving" data-test="save-internal-model">保存</ElButton>
-        <ElButton :disabled="saving" @click="formOpen = false">取消</ElButton>
+        </div>
+        <fieldset class="type-picker" :disabled="saving"><legend>模型类型 <small>可多选</small></legend><div class="type-options"><button v-for="option in modelTypeOptions" :key="option.value" type="button" :aria-pressed="draft.model_types?.includes(option.value) ?? false" :data-test="`model-type-${option.value}`" @click="draft.model_types = (draft.model_types ?? []).includes(option.value) ? (draft.model_types ?? []).filter(type => type !== option.value) : [...(draft.model_types ?? []), option.value]"><span class="type-check">✓</span>{{ option.label }}</button></div></fieldset>
+        <div class="basic-grid"><label>上下文窗口<ElInputNumber v-model="draft.pi_context_window" :min="1" :disabled="saving" controls-position="right" /></label><label>最大输出 Token<ElInputNumber v-model="draft.pi_max_tokens" :min="1" :disabled="saving" controls-position="right" /></label><label>推理能力<select v-model="draft.pi_reasoning" :disabled="saving"><option :value="null">未指定</option><option :value="true">支持推理</option><option :value="false">不支持推理</option></select></label></div></section>
+        <section class="editor-section"><div class="editor-section-heading"><span>02</span><div><h3>内部费率</h3><p>每百万 Token；留空表示未配置，0 表示免费</p></div><select v-model="draft.pricing_unit" :disabled="saving" data-test="internal-pricing-unit"><option value="money">货币</option><option value="points">积分</option></select></div>
+        <div class="price-grid"><label v-for="[key, title] in priceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[key]" :data-test="`internal-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></section>
+        <div v-if="error" class="dialog-error" role="alert">{{ error }}</div>
+        <div class="dialog-footer"><ElButton :disabled="saving" @click="formOpen = false">取消</ElButton><ElButton native-type="submit" type="primary" :loading="saving" data-test="save-internal-model">保存配置</ElButton></div>
       </form>
-    </section>
-    <section v-if="publicFormOpen" class="editor" aria-label="创建公共模型">
-      <h2>创建公共模型并关联</h2>
-      <form @submit.prevent="createPublic">
+    </ElDialog>
+    <ElDialog v-model="publicFormOpen" title="创建公共模型并关联" width="min(94vw, 38rem)" :close-on-click-modal="publicCreating === null" :close-on-press-escape="publicCreating === null" :show-close="publicCreating === null" :teleported="false" destroy-on-close data-test="public-model-dialog">
+      <form class="model-editor-form" @submit.prevent="createPublic">
         <label>公共规范名称<ElInput v-model="publicDraft.canonical_name" :disabled="publicCreating !== null" maxlength="255" data-test="public-canonical-name" /></label>
         <label>公共显示名称<ElInput v-model="publicDraft.display_name" :disabled="publicCreating !== null" maxlength="255" data-test="public-display-name" /></label>
         <label>公共输入价格 / 百万 Token<ElInput v-model="publicDraft.input_price_per_million" :disabled="publicCreating !== null" data-test="public-input-price" inputmode="decimal" /></label>
         <label>公共输出价格 / 百万 Token<ElInput v-model="publicDraft.output_price_per_million" :disabled="publicCreating !== null" data-test="public-output-price" inputmode="decimal" /></label>
         <label>分类<ElInput v-model="publicDraft.category" :disabled="publicCreating !== null" maxlength="64" data-test="public-category" /></label>
-        <ElButton native-type="submit" type="primary" :loading="publicCreating !== null" data-test="save-public-model">创建并关联</ElButton>
-        <ElButton :disabled="publicCreating !== null" @click="publicFormOpen = false">取消</ElButton>
+        <div v-if="error" class="dialog-error" role="alert">{{ error }}</div>
+        <div class="dialog-footer"><ElButton :disabled="publicCreating !== null" @click="publicFormOpen = false">取消</ElButton><ElButton native-type="submit" type="primary" :loading="publicCreating !== null" data-test="save-public-model">创建并关联</ElButton></div>
       </form>
-    </section>
+    </ElDialog>
   </div>
 </template>
 
@@ -275,20 +291,23 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
 .toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .75rem; padding: 1rem; background: var(--gateway-surface, white); border: 1px solid var(--gateway-border); border-radius: 1rem; }
 .toolbar-search { flex: 1 1 18rem; max-width: 32rem; }
 .toolbar-actions, .row-actions { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
-.view-switch { display: inline-flex; gap: .2rem; padding: .2rem; background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: .65rem; }
-.view-switch button { display: inline-flex; gap: .35rem; align-items: center; padding: .4rem .65rem; color: #64748b; font: inherit; font-size: .82rem; background: transparent; border: 0; border-radius: .45rem; cursor: pointer; }
-.view-switch button.active { color: #1d4ed8; background: white; box-shadow: 0 1px 3px #0f172a1f; }
 .models-table-wrap { overflow: auto; background: white; border: 1px solid var(--gateway-border); border-radius: 1rem; }
 .models-table { width: 100%; border-collapse: collapse; text-align: left; }
-.models-table th, .models-table td { padding: .85rem 1rem; border-bottom: 1px solid #e8edf4; }
+.models-table th, .models-table td { padding: .8rem 1rem; border-bottom: 1px solid #e8edf4; }
 .models-table thead th { color: #64748b; font-size: .77rem; font-weight: 700; background: #f8fafc; white-space: nowrap; }
-.models-table tbody tr:last-child th, .models-table tbody tr:last-child td { border-bottom: 0; }
 .models-table tbody tr:hover { background: #f8fbff; }
 .models-table tbody th { min-width: 13rem; font-weight: 600; }
 .model-primary { color: #172033; font: 600 .9rem ui-monospace, SFMono-Regular, Menlo, monospace; }
-.model-secondary { margin-top: .25rem; color: #94a3b8; font-size: .77rem; font-weight: 400; }
+.model-secondary { margin-top: .25rem; color: #64748b; font-size: .77rem; font-weight: 400; }
 .numeric { color: #172033; font: 600 .85rem ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .linked-list { max-width: 20rem; color: #52627a; font-size: .82rem; line-height: 1.5; }
+.model-detail-row td { padding-top: .25rem; background: #fbfdff; }
+.model-detail-content { display: flex; flex-wrap: wrap; gap: .7rem 1.25rem; align-items: center; color: #52627a; font-size: .75rem; }
+.model-detail-types, .model-detail-meta, .model-detail-cache { display: flex; flex-wrap: wrap; gap: .4rem .65rem; align-items: center; }
+.detail-label { font-weight: 700; color: #334155; }
+.model-detail-meta span, .model-detail-cache span { color: #64748b; }
+.model-detail-meta b, .model-detail-cache b { color: #334155; font-weight: 600; }
+.detail-muted { color: #94a3b8; }
 .models-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); gap: 1rem; align-items: stretch; }
 .upstream-card { display: flex; flex-direction: column; gap: .8rem; min-width: 0; padding: 1rem; background: white; border: 1px solid #e2e8f0; border-radius: .85rem; box-shadow: 0 3px 12px #0f172a04; }
 .upstream-card-head { display: flex; justify-content: space-between; gap: .6rem; align-items: flex-start; }
@@ -296,8 +315,12 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
 .upstream-card h3 { margin: 0; color: #172033; font-size: .95rem; line-height: 1.5; overflow-wrap: anywhere; }
 .upstream-card code { display: block; margin-top: .25rem; color: #64748b; font-size: .7rem; overflow-wrap: anywhere; }
 .upstream-card-head > .el-tag { flex-shrink: 0; }
-.model-capabilities { display: flex; flex-wrap: wrap; gap: .4rem; color: #64748b; font-size: .65rem; }
-.model-capabilities span { padding: .2rem .4rem; background: #f1f5f9; border-radius: 4px; }
+.model-capabilities { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; color: #64748b; font-size: .7rem; }
+.model-capabilities > span { color: #64748b; }
+.model-meta-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; }
+.model-meta-grid > div { display: grid; gap: .2rem; padding: .55rem .6rem; background: #f8fafc; border: 1px solid #edf1f6; border-radius: .55rem; }
+.model-meta-grid span { color: #64748b; font-size: .65rem; }
+.model-meta-grid strong { color: #263449; font-size: .75rem; font-weight: 650; overflow-wrap: anywhere; }
 .upstream-pricing { overflow: hidden; background: #f8fafc; border: 1px solid #e8edf4; border-radius: .65rem; }
 .price-caption { display: flex; justify-content: space-between; padding: .5rem .7rem 0; color: #475569; font-size: .7rem; }
 .price-caption > span { color: #64748b; font-size: .65rem; }
@@ -305,24 +328,61 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
 .upstream-price-grid > div { display: grid; gap: .3rem; min-width: 0; }
 .upstream-price-grid span { color: #64748b; font-size: .7rem; }
 .upstream-price-grid strong { color: #172033; font: 600 1.2rem ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
-.cache-prices { display: flex; flex-wrap: wrap; gap: .35rem 1rem; padding: .5rem .7rem; color: #64748b; font-size: .65rem; border-top: 1px solid #e8edf4; }
-.cache-prices b { margin-left: .2rem; color: #475569; font-weight: 500; }
+.cache-prices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem .75rem; padding: .55rem .7rem; color: #64748b; font-size: .68rem; border-top: 1px solid #e8edf4; }
+.cache-prices b { margin-left: .2rem; color: #334155; font-weight: 600; }
 .upstream-linked { display: grid; gap: .6rem; margin-bottom: auto; }
 .linked-heading { display: flex; justify-content: space-between; color: #64748b; font-size: .7rem; }
 .linked-tags { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .3rem; max-height: 6rem; overflow: auto; }
 .linked-tags > span { max-width: 100%; padding: .2rem .4rem; color: #475569; font-size: .7rem; background: #f1f5f9; border-radius: 4px; overflow-wrap: anywhere; }
-.linked-tags > small { color: #94a3b8; font-size: .7rem; }
+.linked-tags > small { color: #64748b; font-size: .7rem; }
+.association { display: flex; gap: .4rem; margin-top: .4rem; }
+.association select { min-width: 8rem; max-width: 15rem; height: 2rem; padding: 0 .45rem; color: #475569; background: white; border: 1px solid #dbe3ed; border-radius: .5rem; }
 .upstream-card .association { margin-top: 0; }
 .upstream-card .association select { flex: 1; min-width: 0; max-width: none; width: 0; }
 .card-footer { padding-top: .8rem; border-top: 1px solid #edf1f6; gap: .4rem; }
 .card-footer :deep(.el-button + .el-button) { margin-left: 0; }
 .card-footer :deep(.el-button) { flex: 1; min-width: 0; padding: .4rem .5rem; font-size: .72rem; }
 .model-loading { padding: 2rem; color: #64748b; text-align: center; }
-.editor { padding: 1.5rem; background: var(--gateway-surface, white); border: 1px solid var(--gateway-border); border-radius: 1rem; }
-.editor label { display: grid; gap: .4rem; margin: .7rem 0; }
-.price-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; }
-.basic-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; }
-.association { display: flex; gap: .4rem; margin-top: .4rem; }
-.association select { min-width: 8rem; max-width: 15rem; height: 2rem; padding: 0 .45rem; color: #475569; background: white; border: 1px solid #dbe3ed; border-radius: .5rem; }
+.model-editor-form { display: grid; gap: 1rem; }
+:deep(.provider-model-config-dialog.el-dialog) { display: flex; flex-direction: column; max-height: calc(100dvh - 2rem); margin: 1rem auto; }
+:deep(.provider-model-config-dialog .el-dialog__body) { min-height: 0; overflow-y: auto; }
+.dialog-intro { display: flex; gap: .8rem; align-items: center; margin-bottom: 1.1rem; padding: .9rem 1rem; background: #f5f8ff; border: 1px solid #e3ebff; border-radius: .8rem; }
+.dialog-intro-icon { display: grid; width: 2.5rem; height: 2.5rem; flex: 0 0 auto; place-items: center; color: #2563eb; background: #e8efff; border-radius: .7rem; }
+.dialog-intro strong { color: #172033; font-size: .9rem; overflow-wrap: anywhere; }
+.dialog-intro p { margin: .2rem 0 0; color: #64748b; font-size: .78rem; line-height: 1.45; }
+.editor-section { display: grid; gap: .9rem; padding: 1rem; background: #fff; border: 1px solid #e5eaf1; border-radius: .85rem; }
+.editor-section-heading { display: flex; gap: .7rem; align-items: center; }
+.editor-section-heading > span { display: grid; width: 2rem; height: 2rem; flex: 0 0 auto; place-items: center; color: #2563eb; font-size: .7rem; font-weight: 750; background: #eff4ff; border-radius: .6rem; }
+.editor-section-heading h3 { margin: 0; color: #172033; font-size: .9rem; }
+.editor-section-heading p { margin: .2rem 0 0; color: #64748b; font-size: .72rem; }
+.editor-section-heading > select { margin-left: auto; }
+.basic-grid, .price-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
+.basic-grid label, .price-grid label, .model-editor-form > label { display: grid; min-width: 0; gap: .4rem; color: #334155; font-size: .76rem; font-weight: 650; }
+.basic-grid > label:last-child { grid-column: 1 / -1; }
+.basic-grid select, .editor-section-heading select { min-height: 2.25rem; padding: 0 .65rem; color: #334155; background: white; border: 1px solid #d6deea; border-radius: .55rem; }
+.basic-grid :deep(.el-input-number) { width: 100%; }
+.type-picker { min-width: 0; margin: 0; padding: .75rem; border: 1px solid #e5eaf1; border-radius: .7rem; }
+.type-picker legend { padding: 0 .25rem; color: #334155; font-size: .76rem; font-weight: 700; }
+.type-picker legend small { margin-left: .3rem; color: #64748b; font-weight: 400; }
+.type-options { display: flex; flex-wrap: wrap; gap: .5rem; }
+.type-options button { display: inline-flex; gap: .45rem; align-items: center; min-height: 2.2rem; padding: .35rem .7rem; color: #475569; font: inherit; font-size: .76rem; background: #f8fafc; border: 1px solid #dfe6ef; border-radius: .6rem; cursor: pointer; transition: .15s ease; }
+.type-options button:hover { color: #1d4ed8; border-color: #9db8ff; }
+.type-options button[aria-pressed="true"] { color: #1d4ed8; background: #eff5ff; border-color: #8fb0ff; box-shadow: inset 0 0 0 1px #d5e2ff; }
+.type-check { display: grid; width: 1rem; height: 1rem; place-items: center; color: transparent; font-size: .65rem; background: white; border: 1px solid #cbd5e1; border-radius: .3rem; }
+.type-options button[aria-pressed="true"] .type-check { color: white; background: #3569e8; border-color: #3569e8; }
+.dialog-footer { display: flex; justify-content: flex-end; gap: .5rem; padding-top: .8rem; border-top: 1px solid #edf1f6; }
+.dialog-error { padding: .65rem .8rem; color: #b42318; font-size: .8rem; background: #fff2f0; border: 1px solid #ffd5cf; border-radius: .55rem; }
 [role=alert] { color: var(--el-color-danger); }
+@media (max-width: 640px) {
+  .toolbar { align-items: stretch; }
+  .toolbar-search { max-width: none; }
+  .toolbar-actions { justify-content: space-between; }
+  .models-table { min-width: 860px; }
+  .models-card-grid { grid-template-columns: minmax(0, 1fr); }
+  .basic-grid, .price-grid { grid-template-columns: minmax(0, 1fr); }
+  .basic-grid > label:last-child { grid-column: auto; }
+  .model-meta-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .editor-section { padding: .8rem; }
+  .model-detail-content { align-items: flex-start; flex-direction: column; }
+}
 </style>

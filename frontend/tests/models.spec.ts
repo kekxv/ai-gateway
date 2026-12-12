@@ -357,7 +357,7 @@ describe('模型管理', () => {
     wrapper.unmount()
   })
 
-  it('用状态页签、原生供应商筛选和紧凑卡片组织模型目录', async () => {
+  it('用状态页签、分类筛选和紧凑卡片组织模型目录', async () => {
     const disabledModel = { ...scientificZeroFixture, enabled: false }
     useCatalog([modelFixture, disabledModel])
     const wrapper = mount(ModelsView, { attachTo: document.body })
@@ -374,7 +374,7 @@ describe('模型管理', () => {
       'false',
       'false',
     ])
-    expect(wrapper.get('[data-test="provider-filter"]').element.tagName).toBe('SELECT')
+    expect(wrapper.find('[data-test="provider-filter"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="model-card-1"] [data-test="model-fee-panel"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="compact-price-details-1"]').attributes('aria-expanded')).toBe('false')
     expect(wrapper.get('[data-test="model-card-1"] [data-test="model-route-footer"]')).toBeTruthy()

@@ -68,7 +68,6 @@ const auth = useAuthStore()
 const providers = ref<ProviderResponse[]>([])
 const allRoutes = ref<ModelRouteResponse[]>([])
 const searchText = ref('')
-const providerFilter = ref<number | null>(null)
 const modelStatusFilter = ref<ModelStatusFilter>('all')
 const modelViewStyle = ref<'list' | 'card'>(localStorage.getItem('gateway.models.view') === 'card' ? 'card' : 'list')
 const categoryFilter = ref('all')
@@ -123,13 +122,6 @@ const filteredModels = computed(() => {
         (value) => value.toLocaleLowerCase('zh-CN').includes(query),
       ),
     )
-  }
-  if (providerFilter.value !== null) {
-    const providerId = providerFilter.value
-    const modelIdsWithRoutes = new Set(
-      allRoutes.value.filter((route) => route.provider_id === providerId).map((route) => route.model_id),
-    )
-    result = result.filter((model) => modelIdsWithRoutes.has(model.id))
   }
   if (categoryFilter.value !== 'all') result = result.filter((model) => (model.category ?? 'custom') === categoryFilter.value)
   return [...result].sort(
@@ -816,22 +808,6 @@ onBeforeUnmount(() => {
             <option value="all">全部分类</option>
             <option v-for="category in [...new Set(models.map(model => model.category ?? 'custom'))].sort()" :key="category" :value="category">{{ category }}</option>
           </select>
-          <select
-            v-if="auth.isAdmin"
-            v-model="providerFilter"
-            data-test="provider-filter"
-            class="provider-filter-select"
-            aria-label="按供应商筛选模型"
-          >
-            <option :value="null">全部供应商</option>
-            <option
-              v-for="provider in providers"
-              :key="provider.id"
-              :value="provider.id"
-            >
-              {{ provider.name }}
-            </option>
-          </select>
           <ElInput
             v-model="searchText"
             data-test="model-search"
@@ -1040,7 +1016,7 @@ onBeforeUnmount(() => {
 
       <ElEmpty
         v-else
-        :description="searchText.trim() === '' && providerFilter === null ? '暂无模型' : '没有匹配的模型'"
+        :description="searchText.trim() === '' && categoryFilter === 'all' ? '暂无模型' : '没有匹配的模型'"
       />
     </section>
 
@@ -1152,23 +1128,6 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 1rem;
   align-items: center;
-}
-
-.provider-filter-select {
-  width: 15rem;
-  height: 2rem;
-  padding: 0 0.5rem;
-  border: 1px solid var(--gateway-border);
-  border-radius: 4px;
-  background: var(--gateway-panel);
-  color: var(--gateway-text);
-  font-size: 0.875rem;
-  cursor: pointer;
-}
-
-.provider-filter-select:focus {
-  outline: none;
-  border-color: var(--gateway-brand);
 }
 
 .model-search {
@@ -1296,7 +1255,6 @@ code,
     flex-direction: column;
   }
 
-  .provider-filter-select,
   .model-search {
     width: 100%;
   }
