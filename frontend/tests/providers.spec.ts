@@ -143,6 +143,17 @@ async function confirmSelectedModels(wrapper: VueWrapper): Promise<void> {
 }
 
 describe('供应商与协议管理', () => {
+  it('默认以列表展示供应商，并可切换为卡片展示', async () => {
+    localStorage.removeItem('gateway.providers.view')
+    const wrapper = await mountProviders()
+    expect(wrapper.get('[aria-label="供应商显示方式"] button:first-child').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('.providers-grid').classes()).toContain('is-list')
+    await wrapper.get('[aria-label="供应商显示方式"] button:last-child').trigger('click')
+    expect(wrapper.get('.providers-grid').classes()).toContain('is-card')
+    expect(localStorage.getItem('gateway.providers.view')).toBe('card')
+    wrapper.unmount()
+  })
+
   it('不在供应商管理页提供 DeepSeek Harness 配置生成入口', async () => {
     const wrapper = await mountProviders()
 

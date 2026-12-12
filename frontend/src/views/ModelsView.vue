@@ -48,6 +48,7 @@ import type {
 } from '@/api/types'
 import PageHeader from '@/components/common/PageHeader.vue'
 import ResourceStatusGroup from '@/components/common/ResourceStatusGroup.vue'
+import ViewStyleToggle from '@/components/common/ViewStyleToggle.vue'
 import ModelFormDrawer from '@/components/models/ModelFormDrawer.vue'
 import RouteFormDrawer from '@/components/models/RouteFormDrawer.vue'
 import ModelCard from '@/components/models/ModelCard.vue'
@@ -69,8 +70,12 @@ const allRoutes = ref<ModelRouteResponse[]>([])
 const searchText = ref('')
 const providerFilter = ref<number | null>(null)
 const modelStatusFilter = ref<ModelStatusFilter>('all')
+const modelViewStyle = ref<'list' | 'card'>(localStorage.getItem('gateway.models.view') === 'card' ? 'card' : 'list')
 const categoryFilter = ref('all')
 const priceComparisonUrl = `${import.meta.env.BASE_URL}model-price-comparison`
+function saveModelViewStyle(value: 'list' | 'card'): void {
+  localStorage.setItem('gateway.models.view', value)
+}
 const loading = ref(true)
 const catalogReady = ref(false)
 const loadError = ref('')
@@ -806,6 +811,7 @@ onBeforeUnmount(() => {
           <p>共 {{ models.length }} 个模型</p>
         </div>
         <div class="toolbar-filters">
+          <ViewStyleToggle v-if="auth.isAdmin" v-model="modelViewStyle" label="模型" @update:model-value="saveModelViewStyle" />
           <select v-if="auth.isAdmin" v-model="categoryFilter" data-test="model-category-filter" aria-label="按模型分类筛选">
             <option value="all">全部分类</option>
             <option v-for="category in [...new Set(models.map(model => model.category ?? 'custom'))].sort()" :key="category" :value="category">{{ category }}</option>
@@ -890,12 +896,13 @@ onBeforeUnmount(() => {
           title="可用"
           :count="availableModels.length"
         >
-          <div class="models-grid">
+          <div class="models-grid" :class="`is-${modelViewStyle}`">
             <ModelCard
               v-for="model in availableModels"
               :key="model.id"
               :data-test="`model-card-${String(model.id)}`"
               :model="model"
+              :compact="modelViewStyle === 'list'"
               :routes="routesByModel.get(model.id) ?? []"
               :providers="providers"
               :loading="controlsLocked"
@@ -923,12 +930,13 @@ onBeforeUnmount(() => {
           title="无可用路由"
           :count="noUsableRouteModels.length"
         >
-          <div class="models-grid">
+          <div class="models-grid" :class="`is-${modelViewStyle}`">
             <ModelCard
               v-for="model in noUsableRouteModels"
               :key="model.id"
               :data-test="`model-card-${String(model.id)}`"
               :model="model"
+              :compact="modelViewStyle === 'list'"
               :routes="routesByModel.get(model.id) ?? []"
               :providers="providers"
               :loading="controlsLocked"
@@ -956,12 +964,13 @@ onBeforeUnmount(() => {
           title="无健康路由"
           :count="unhealthyRouteModels.length"
         >
-          <div class="models-grid">
+          <div class="models-grid" :class="`is-${modelViewStyle}`">
             <ModelCard
               v-for="model in unhealthyRouteModels"
               :key="model.id"
               :data-test="`model-card-${String(model.id)}`"
               :model="model"
+              :compact="modelViewStyle === 'list'"
               :routes="routesByModel.get(model.id) ?? []"
               :providers="providers"
               :loading="controlsLocked"
@@ -989,12 +998,13 @@ onBeforeUnmount(() => {
           title="已停用"
           :count="disabledModels.length"
         >
-          <div class="models-grid">
+          <div class="models-grid" :class="`is-${modelViewStyle}`">
             <ModelCard
               v-for="model in disabledModels"
               :key="model.id"
               :data-test="`model-card-${String(model.id)}`"
               :model="model"
+              :compact="modelViewStyle === 'list'"
               :routes="routesByModel.get(model.id) ?? []"
               :providers="providers"
               :loading="controlsLocked"
@@ -1015,7 +1025,7 @@ onBeforeUnmount(() => {
             />
           </div>
         </ResourceStatusGroup>
-        <div v-if="!auth.isAdmin" class="models-grid">
+        <div v-if="!auth.isAdmin" class="models-grid is-card">
           <ModelCard
             v-for="model in enabledModels"
             :key="model.id"
@@ -1187,6 +1197,61 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1rem;
   align-items: start;
+}
+
+.models-grid.is-list { grid-template-columns: minmax(0, 1fr); gap: .4rem; }
+.models-grid.is-list :deep(.model-card) {
+  display: grid;
+  grid-template-columns: minmax(15rem, 1.25fr) minmax(0, 2fr) auto;
+  gap: .2rem 1rem;
+  align-items: center;
+  padding: .65rem .85rem;
+  border-radius: .65rem;
+  background: white;
+  box-shadow: none;
+}
+.models-grid.is-list :deep(.card-header) { grid-column: 1; grid-row: 1; margin: 0; }
+.models-grid.is-list :deep(.model-name) { font-size: .88rem; }
+.models-grid.is-list :deep(.card-actions) { grid-column: 3; grid-row: 1 / span 2; margin: 0; gap: .3rem; }
+.models-grid.is-list :deep(.card-actions .el-button + .el-button) { margin-left: 0; }
+.models-grid.is-list :deep(.card-body) { display: contents; }
+.models-grid.is-list :deep(.canonical-info) { grid-column: 1; grid-row: 2; min-width: 0; }
+.models-grid.is-list :deep(.copyable-code) { max-width: 100%; padding: .1rem .3rem; background: #f1f5f9; }
+.models-grid.is-list :deep(.copyable-code code) { overflow: hidden; text-overflow: ellipsis; font-size: .7rem; }
+.models-grid.is-list :deep(.model-types) { grid-column: 2; grid-row: 2; gap: .35rem; }
+.models-grid.is-list :deep(.compact-price-summary) { grid-column: 2; grid-row: 1; }
+.models-grid.is-list :deep(.model-fee-panel) { grid-column: 1 / -1; grid-row: 4; margin-top: .5rem; }
+.models-grid.is-list :deep(.basic-info) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.models-grid.is-list :deep(.routes-section) { grid-column: 1 / -1; grid-row: 3; display: flex; flex-wrap: wrap; gap: .4rem 1rem; align-items: center; margin: .25rem 0 0; padding: .4rem 0 0; background: transparent; }
+.models-grid.is-list :deep(.routes-header) { display: contents; }
+.models-grid.is-list :deep(.routes-toggle) { gap: .5rem; }
+.models-grid.is-list :deep(.routes-toggle .section-title) { font-size: .7rem; }
+.models-grid.is-list :deep(.routes-header > .el-button) { order: 2; margin-left: auto; }
+.models-grid.is-list :deep(.routes-collapsed) { flex: 1; min-width: 0; padding: 0; }
+.models-grid.is-list :deep(.collapsed-routes) { flex-wrap: nowrap; gap: .3rem; overflow: hidden; }
+.models-grid.is-list :deep(.collapsed-route-tag) { min-width: 0; }
+.models-grid.is-list :deep(.collapsed-route-tag .el-tag) { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.models-grid.is-list :deep(.routes-grid) { flex-basis: 100%; }
+.models-grid.is-list :deep(.routes-empty),
+.models-grid.is-list :deep(.routes-loading) { padding: 0; background: transparent; border: 0; }
+.models-grid.is-list :deep(.empty-text) { font-size: .72rem; }
+
+@media (max-width: 1050px) {
+  .models-grid.is-list :deep(.model-card) { grid-template-columns: minmax(0, 1fr) auto; }
+  .models-grid.is-list :deep(.card-actions) { grid-column: 2; grid-row: 1 / span 2; }
+  .models-grid.is-list :deep(.compact-price-summary) { grid-column: 1 / -1; grid-row: 3; flex-wrap: wrap; gap: .65rem; }
+  .models-grid.is-list :deep(.model-types) { grid-column: 1 / -1; grid-row: 4; }
+  .models-grid.is-list :deep(.routes-section) { grid-row: 5; }
+  .models-grid.is-list :deep(.model-fee-panel) { grid-row: 6; }
+}
+@media (max-width: 540px) {
+  .models-grid.is-list :deep(.model-card) { grid-template-columns: minmax(0, 1fr); }
+  .models-grid.is-list :deep(.card-actions) { grid-column: 1; grid-row: 5; justify-content: flex-start; }
+  .models-grid.is-list :deep(.routes-section) { grid-row: 6; }
+  .models-grid.is-list :deep(.model-fee-panel) { grid-row: 7; }
+  .models-grid.is-list :deep(.routes-toggle) { flex-wrap: wrap; }
+  .models-grid.is-list :deep(.routes-grid) { grid-template-columns: minmax(0, 1fr); }
+  .models-grid.is-list :deep(.collapsed-routes) { flex-wrap: wrap; }
 }
 
 code,

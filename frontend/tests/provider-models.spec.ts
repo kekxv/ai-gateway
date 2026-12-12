@@ -46,6 +46,20 @@ describe('供应商模型内部配置', () => {
     expect(wrapper.text()).toContain('积分')
     expect(wrapper.text()).not.toContain('20')
     expect(wrapper.text()).not.toContain('售价')
+    expect(wrapper.find('[aria-label="供应商模型显示方式"]').exists()).toBe(true)
+    expect(wrapper.find('table.models-table').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('切换供应商模型卡片并记住偏好，筛选上游和内部名称', async () => {
+    const wrapper = await open()
+    await wrapper.get('[aria-label="供应商模型显示方式"] button:last-child').trigger('click')
+    expect(wrapper.find('.upstream-card').exists()).toBe(true)
+    expect(localStorage.getItem('gateway.provider-models.view')).toBe('card')
+    await wrapper.get('input[aria-label="搜索上游模型"]').setValue('内部聊天')
+    expect(wrapper.text()).toContain('native-chat')
+    await wrapper.get('input[aria-label="搜索上游模型"]').setValue('missing')
+    expect(wrapper.text()).toContain('暂无匹配的供应商模型')
     wrapper.unmount()
   })
 

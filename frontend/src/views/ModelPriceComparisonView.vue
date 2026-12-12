@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElButton, ElEmpty } from 'element-plus'
+import { Close, Refresh, Search } from '@element-plus/icons-vue'
+import { ElButton, ElEmpty, ElIcon, ElInput } from 'element-plus'
 import 'element-plus/theme-chalk/el-button.css'
 import 'element-plus/theme-chalk/el-empty.css'
-
-import { listModels, listModelRoutes } from '@/api/models'
+import 'element-plus/theme-chalk/el-input.css'
 import { listProviderModels, listProviders } from '@/api/providers'
-import type { ModelResponse, ModelRouteResponse, ProviderModel, ProviderResponse } from '@/api/types'
+import type { ProviderModel, ProviderResponse } from '@/api/types'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { multiplyDecimals } from '@/utils/decimal'
 
@@ -18,36 +18,34 @@ const metrics = [
   ['cacheWrite30m', 'cache_write_30m_price_per_million', '30 分钟缓存写入'],
   ['cacheWrite12h', 'cache_write_12h_price_per_million', '12 小时缓存写入'],
 ] as const
-type Metric = typeof metrics[number][0]
-type Prices = Record<Metric, string>
-type Pricing = Pick<ProviderModel, typeof metrics[number][1]>
-interface ComparisonRow { key: string; modelId: number; name: string; type: string; tier: string; provider: string; unit: string; prices: Prices }
-const models = ref<ModelResponse[]>([])
-const routes = ref<ModelRouteResponse[]>([])
 const providers = ref<ProviderResponse[]>([])
 const providerModels = ref<ProviderModel[]>([])
 const selectedIds = ref<number[]>([])
+const search = ref('')
+const providerFilter = ref('all')
+const unitFilter = ref('all')
+const pricingFilter = ref('all')
 const loading = ref(true)
 const error = ref('')
 let controller: AbortController | undefined
 let generation = 0
 let initialized = false
-const selectedModels = computed(() => models.value.filter(model => selectedIds.value.includes(model.id)))
-const providerById = computed(() => new Map(providers.value.map(provider => [provider.id, provider])))
-const providerModelById = computed(() => new Map(providerModels.value.map(model => [model.id, model])))
 
-function availableRoutes(modelId: number): ModelRouteResponse[] {
-  return routes.value.filter(route => {
-    const provider = providerById.value.get(route.provider_id)
-    return route.model_id === modelId && route.enabled && route.weight > 0 && provider?.enabled === true && provider.protocols.some(protocol => protocol.enabled)
-  })
+const providerById = computed(() => new Map(providers.value.map(provider => [provider.id, provider])))
+function providerName(model: ProviderModel): string {
+  return providerById.value.get(model.provider_id)?.name ?? `供应商 ${String(model.provider_id)}`
 }
+function hasBasePrices(model: ProviderModel): boolean {
+  return model.input_price_per_million != null && model.output_price_per_million != null
+}
+function unitLabel(unit: ProviderModel['pricing_unit']): string { return unit === 'points' ? '积分' : '货币' }
 function normalize(value: string): string {
   return multiplyDecimals(value).replace(/0+$/, '').replace(/\.$/, '') || '0'
 }
-function range(values: string[]): string {
+function price(value: string | null): string { return value == null ? '未配置' : normalize(value) }
+function priceRange(values: string[]): string {
   if (!values.length) return '未配置'
-  const sorted = [...values].map(value => multiplyDecimals(value)).sort((a, b) => {
+  const sorted = values.map(value => multiplyDecimals(value)).sort((a, b) => {
     const left = BigInt(a.replace('.', ''))
     const right = BigInt(b.replace('.', ''))
     return left < right ? -1 : left > right ? 1 : 0
@@ -56,54 +54,39 @@ function range(values: string[]): string {
   const last = normalize(sorted.at(-1) ?? '0')
   return first === last ? first : `${first} – ${last}`
 }
-function internalFor(route: ModelRouteResponse): ProviderModel | undefined {
-  const item = route.provider_model_id == null ? undefined : providerModelById.value.get(route.provider_model_id)
-  return item?.provider_id === route.provider_id ? item : undefined
-}
-function publicPrices(source: Partial<Pricing>, model: ModelResponse): Prices {
-  const modelRoutes = availableRoutes(model.id)
-  const factors = modelRoutes.map(route => providerById.value.get(route.provider_id)?.public_multiplier ?? '1')
-  const price = (value: string) => range((factors.length ? factors : ['1']).map(factor => multiplyDecimals(value, model.price_multiplier, factor)))
-  return Object.fromEntries(metrics.map(([key, field]) => {
-    const value = source[field] ?? (key === 'cacheWrite30m' ? multiplyDecimals(source.input_price_per_million ?? '0', '1.25') : key === 'cacheWrite12h' ? multiplyDecimals(source.input_price_per_million ?? '0', '2.5') : '0')
-    return [key, price(value)]
-  })) as Prices
-}
-function rowsForModel(model: ModelResponse): ComparisonRow[] {
-  const publicRow = (suffix: string, tier: string, source: Partial<Pricing>, type: string): ComparisonRow => ({
-    key: `${String(model.id)}-${suffix}`, modelId: model.id, name: model.display_name, type, tier, provider: '适用供应商售价区间', unit: '货币', prices: publicPrices(source, model),
+const filteredModels = computed(() => {
+  const query = search.value.trim().toLocaleLowerCase('zh-CN')
+  return providerModels.value.filter(model => {
+    if (providerFilter.value !== 'all' && String(model.provider_id) !== providerFilter.value) return false
+    if (unitFilter.value !== 'all' && model.pricing_unit !== unitFilter.value) return false
+    if (pricingFilter.value === 'configured' && !hasBasePrices(model)) return false
+    if (pricingFilter.value === 'missing' && hasBasePrices(model)) return false
+    return [model.upstream_name, model.display_name ?? '', providerName(model)]
+      .some(value => value.toLocaleLowerCase('zh-CN').includes(query))
   })
-  const rows = [publicRow('base', 'Model 基础价格', model, '公共价格')]
-  for (const tier of model.price_tiers ?? []) rows.push(publicRow(`tier-${String(tier.id)}`, tier.max_input_tokens == null ? '不限长度' : `输入 ≤ ${String(tier.max_input_tokens)} Tokens`, tier, '公共价格 · 分段'))
-  const days = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
-  for (const rule of model.time_price_rules ?? []) {
-    const label = `${rule.weekdays.map(day => days[day]).join('、')} ${rule.start_time}–${rule.end_time}${rule.effective_at ? ` · ${rule.effective_at} 起` : ''}`
-    rows.push(publicRow(`time-${String(rule.id)}`, label, rule, '公共价格 · 时段规则'))
-  }
-  for (const route of availableRoutes(model.id)) {
-    const internal = internalFor(route)
-    rows.push({
-      key: `${String(model.id)}-internal-${String(route.id)}`, modelId: model.id, name: model.display_name, type: '供应商内部价格', tier: '内部基础价格', provider: providerById.value.get(route.provider_id)?.name ?? '未知供应商', unit: internal?.pricing_unit === 'points' ? '积分' : '货币',
-      prices: Object.fromEntries(metrics.map(([key, field]) => [key, internal?.[field] == null ? '未配置' : normalize(internal[field])])) as Prices,
-    })
-  }
-  return rows
-}
-const rows = computed(() => selectedModels.value.flatMap(rowsForModel))
-const availableProviderCount = computed(() => new Set(selectedModels.value.flatMap(model => availableRoutes(model.id).map(route => route.provider_id))).size)
-const costRanges = computed(() => {
-  const groups = new Map<string, { input: string[]; output: string[] }>()
-  for (const model of selectedModels.value) for (const route of availableRoutes(model.id)) {
-    const item = internalFor(route)
-    if (!item) continue
-    const unit = item.pricing_unit === 'points' ? '积分' : '货币'
-    const group = groups.get(unit) ?? { input: [], output: [] }
-    if (item.input_price_per_million != null) group.input.push(item.input_price_per_million)
-    if (item.output_price_per_million != null) group.output.push(item.output_price_per_million)
-    groups.set(unit, group)
-  }
-  return [...groups.entries()].map(([unit, values]) => `${unit}：输入 ${range(values.input)} / 输出 ${range(values.output)}`).join('；') || '未配置'
 })
+const selectedModels = computed(() => {
+  const byId = new Map(providerModels.value.map(model => [model.id, model]))
+  return selectedIds.value.flatMap(id => { const model = byId.get(id); return model ? [model] : [] })
+})
+const comparedProviderCount = computed(() => new Set(selectedModels.value.map(model => model.provider_id)).size)
+const costGroups = computed(() => (['money', 'points'] as const).flatMap(unit => {
+  const models = selectedModels.value.filter(model => model.pricing_unit === unit)
+  if (!models.length) return []
+  return [{ unit, label: unitLabel(unit), models,
+    input: priceRange(models.flatMap(model => model.input_price_per_million == null ? [] : [model.input_price_per_million])),
+    output: priceRange(models.flatMap(model => model.output_price_per_million == null ? [] : [model.output_price_per_million])),
+  }]
+}))
+function toggleModel(id: number): void {
+  selectedIds.value = selectedIds.value.includes(id) ? selectedIds.value.filter(item => item !== id) : [...selectedIds.value, id]
+}
+function selectFiltered(): void {
+  selectedIds.value = [...new Set([...selectedIds.value, ...filteredModels.value.map(model => model.id)])]
+}
+function resetFilters(): void {
+  search.value = ''; providerFilter.value = 'all'; unitFilter.value = 'all'; pricingFilter.value = 'all'
+}
 async function load(): Promise<void> {
   controller?.abort()
   const current = new AbortController()
@@ -112,21 +95,18 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const [loadedModels, loadedRoutes, loadedProviders] = await Promise.all([listModels(current.signal), listModelRoutes({}, current.signal), listProviders(current.signal)])
-    const loadedProviderModels = (await Promise.all(loadedProviders.map(provider => listProviderModels(provider.id, current.signal)))).flat()
+    const loadedProviders = await listProviders(current.signal)
+    const loadedModels = (await Promise.all(loadedProviders.map(provider => listProviderModels(provider.id, current.signal)))).flat()
     if (current.signal.aborted || requestGeneration !== generation) return
-    models.value = loadedModels
-    routes.value = loadedRoutes
     providers.value = loadedProviders
-    providerModels.value = loadedProviderModels
-    selectedIds.value = initialized ? selectedIds.value.filter(id => loadedModels.some(model => model.id === id)) : loadedModels.slice(0, 2).map(model => model.id)
+    providerModels.value = loadedModels
+    selectedIds.value = initialized
+      ? selectedIds.value.filter(id => loadedModels.some(model => model.id === id))
+      : loadedModels.slice(0, 2).map(model => model.id)
     initialized = true
   } catch (cause) {
-    if (!current.signal.aborted && requestGeneration === generation) error.value = cause instanceof Error ? cause.message : '价格对比数据加载失败'
+    if (!current.signal.aborted && requestGeneration === generation) error.value = cause instanceof Error ? cause.message : '供应商模型加载失败'
   } finally { if (requestGeneration === generation) loading.value = false }
-}
-function toggleModel(modelId: number): void {
-  selectedIds.value = selectedIds.value.includes(modelId) ? selectedIds.value.filter(id => id !== modelId) : [...selectedIds.value, modelId]
 }
 onMounted(() => { void load() })
 onBeforeUnmount(() => { generation += 1; controller?.abort() })
@@ -134,43 +114,112 @@ onBeforeUnmount(() => { generation += 1; controller?.abort() })
 
 <template>
   <div class="comparison-page">
-    <PageHeader title="模型价格对比" description="比较公共模型售价和供应商内部价格，每百万 Token 计价。公共售价计入模型与供应商对外倍率；积分单独展示。" />
-    <p v-if="error" role="alert">{{ error }}</p>
-    <p v-if="loading" role="status" aria-label="正在加载价格对比">正在加载价格…</p>
-    <section class="selector" aria-label="选择要比较的模型">
-      <h2>选择公共模型</h2>
-      <label v-for="model in models" :key="model.id" class="model-option">
-        <input type="checkbox" :checked="selectedIds.includes(model.id)" :aria-label="`选择模型 ${model.display_name}`" @change="toggleModel(model.id)">
-        <span>{{ model.display_name }}</span><small>{{ model.category ?? 'custom' }} · {{ model.canonical_name }}</small>
-      </label>
-      <p v-if="models.length === 0 && !loading">暂无可比较的公共模型。</p>
-    </section>
-    <section class="comparison" aria-label="价格比较结果">
-      <h2>比较结果</h2>
-      <div data-test="comparison-summary"><p>已选 {{ selectedModels.length }} 个模型 · 可用供应商 {{ availableProviderCount }} 家</p><p>内部成本区间：{{ costRanges }}</p></div>
-      <p>公共价格由公共模型、分段和时段规则配置；内部价格来自关联供应商模型。内部未配置时不推算成本。</p>
-      <div v-if="rows.length" class="table-wrap" tabindex="0" aria-label="可横向滚动的价格比较表">
-        <table aria-label="模型公共价格与供应商内部价格比较">
-          <caption>各模型公共售价区间与供应商内部价格 · 每百万 Token</caption>
-          <thead><tr><th scope="col">模型</th><th scope="col">价格类型</th><th scope="col">分段 / 时段</th><th scope="col">供应商</th><th scope="col">单位</th><th v-for="[key, , label] in metrics" :key="key" scope="col">{{ label }}</th></tr></thead>
-          <tbody><tr v-for="row in rows" :key="row.key" :data-test="`comparison-row-${row.key}`"><th scope="row">{{ row.name }}</th><td>{{ row.type }}</td><td>{{ row.tier }}</td><td>{{ row.provider }}</td><td>{{ row.unit }}</td><td v-for="[key] in metrics" :key="key" :data-price="key">{{ row.prices[key] }}</td></tr></tbody>
-        </table>
-      </div>
-      <ElEmpty v-else-if="!loading" description="请选择一个或多个公共模型以查看价格对比" />
-    </section>
-    <ElButton data-test="comparison-refresh" :loading="loading" @click="load">刷新价格</ElButton>
+    <PageHeader title="供应商成本对比" description="选择上游模型，比较不同供应商的配置价格。每百万 Token 计价，货币和积分分别展示。">
+      <template #actions><ElButton data-test="comparison-refresh" :loading="loading" @click="load"><ElIcon><Refresh /></ElIcon>刷新价格</ElButton></template>
+    </PageHeader>
+    <p v-if="error" class="error-banner" role="alert">{{ error }}</p>
+    <div class="comparison-workspace" :aria-busy="loading">
+      <section class="selector" aria-label="选择供应商模型">
+        <div class="section-heading"><div><h2>供应商模型</h2><p>按名称、供应商与计价单位筛选</p></div><span class="count-badge">{{ providerModels.length }}</span></div>
+        <ElInput v-model="search" clearable data-test="comparison-search" aria-label="搜索供应商模型" placeholder="搜索上游模型、内部名称或供应商"><template #prefix><ElIcon><Search /></ElIcon></template></ElInput>
+        <div class="filters">
+          <select v-model="providerFilter" data-test="comparison-provider-filter" aria-label="按供应商筛选"><option value="all">全部供应商</option><option v-for="provider in providers" :key="provider.id" :value="String(provider.id)">{{ provider.name }}{{ provider.enabled ? '' : ' · 已停用' }}</option></select>
+          <select v-model="unitFilter" data-test="comparison-unit-filter" aria-label="按计价单位筛选"><option value="all">全部计价单位</option><option value="money">货币</option><option value="points">积分</option></select>
+          <select v-model="pricingFilter" data-test="comparison-pricing-filter" aria-label="按价格配置筛选"><option value="all">全部价格状态</option><option value="configured">基础价格已配置</option><option value="missing">基础价格未完整配置</option></select>
+          <button class="text-button" data-test="comparison-reset-filters" @click="resetFilters">重置筛选</button>
+        </div>
+        <div class="selector-meta"><span>匹配 {{ filteredModels.length }} 个</span><button class="text-button" data-test="comparison-select-filtered" :disabled="loading || !filteredModels.length" @click="selectFiltered">选择筛选结果</button></div>
+        <div v-if="loading" class="selector-empty" role="status" aria-label="正在加载价格对比">正在加载供应商模型…</div>
+        <div v-else class="model-options">
+          <label v-for="model in filteredModels" :key="model.id" class="model-option" :class="{ selected: selectedIds.includes(model.id) }">
+            <input type="checkbox" :checked="selectedIds.includes(model.id)" :data-test="`select-provider-model-${model.id}`" :aria-label="`选择供应商模型 ${providerName(model)} ${model.upstream_name}`" @change="toggleModel(model.id)">
+            <div class="option-content"><strong>{{ model.display_name || model.upstream_name }}</strong><code>{{ model.upstream_name }}</code><span class="option-provider">{{ providerName(model) }}<small v-if="!providerById.get(model.provider_id)?.enabled">已停用</small></span></div>
+            <span class="unit-chip" :class="{ points: model.pricing_unit === 'points' }">{{ unitLabel(model.pricing_unit) }}</span>
+          </label>
+          <p v-if="!filteredModels.length" class="selector-empty">{{ providerModels.length ? '没有匹配的供应商模型' : '暂无供应商模型，请先在供应商管理中添加或同步' }}</p>
+        </div>
+        <div class="selector-footer">已选 {{ selectedModels.length }} 个 · 切换筛选保留选择</div>
+      </section>
+      <section class="comparison" aria-label="价格比较结果">
+        <div class="section-heading"><div><h2>成本对比</h2><p>直接读取供应商模型配置，未配置的项目单独标记</p></div><button class="text-button" data-test="comparison-clear" :disabled="loading || !selectedModels.length" @click="selectedIds = []">清空选择</button></div>
+        <div class="selected-models" aria-label="已选择的供应商模型">
+          <button v-for="model in selectedModels" :key="model.id" class="selected-chip" :data-test="`remove-provider-model-${model.id}`" :aria-label="`移除 ${providerName(model)} ${model.upstream_name}`" @click="toggleModel(model.id)"><span>{{ providerName(model) }} · {{ model.upstream_name }}</span><ElIcon><Close /></ElIcon></button>
+        </div>
+        <div v-if="selectedModels.length" class="comparison-summary" data-test="comparison-summary">
+          <div class="summary-count"><strong>{{ selectedModels.length }}</strong><span>个供应商模型 · {{ comparedProviderCount }} 家供应商</span></div>
+          <div v-for="group in costGroups" :key="group.unit" class="summary-range"><span class="unit-chip" :class="{ points: group.unit === 'points' }">{{ group.label }}</span><span>输入 <b>{{ group.input }}</b></span><span>输出 <b>{{ group.output }}</b></span></div>
+        </div>
+        <div v-for="group in costGroups" :key="group.unit" class="cost-group">
+          <div class="table-heading"><h3>{{ group.label }}价格</h3><span>{{ group.models.length }} 个模型 · 每百万 Token</span></div>
+          <div class="table-wrap" tabindex="0" :aria-label="`${group.label}价格比较表，可横向滚动`">
+            <table :aria-label="`供应商模型${group.label}价格比较`">
+              <thead><tr><th scope="col">上游模型 / 供应商</th><th v-for="[key, , label] in metrics" :key="key" scope="col">{{ label }}</th></tr></thead>
+              <tbody><tr v-for="model in group.models" :key="model.id" :data-test="`comparison-provider-model-${model.id}`"><th scope="row"><strong>{{ model.upstream_name }}</strong><span>{{ providerName(model) }}<small v-if="!providerById.get(model.provider_id)?.enabled" class="disabled-badge">已停用</small></span></th><td v-for="[key, field] in metrics" :key="key" :data-price="key" :class="{ missing: model[field] == null }">{{ price(model[field]) }}</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <ElEmpty v-if="!loading && !selectedModels.length" description="选择供应商模型开始对比" />
+        <p v-if="selectedModels.length" class="comparison-note">价格为供应商模型原始配置值；0 表示免费，“未配置”表示暂无报价。</p>
+      </section>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.comparison-page { display: grid; gap: 1.25rem; }
-.selector, .comparison { display: grid; gap: .75rem; padding: 1rem; border: 1px solid var(--gateway-border); border-radius: .8rem; background: var(--gateway-surface, white); }
-h2 { margin: 0; font-size: 1rem; }
-.model-option { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
-.model-option small, .comparison p { color: var(--gateway-muted); }
-.table-wrap { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
-caption { padding: .6rem; text-align: left; }
-th, td { padding: .65rem; text-align: left; border: 1px solid var(--gateway-border); white-space: nowrap; }
-thead { background: var(--gateway-bg); }
+.comparison-page { display: grid; gap: 1.1rem; }
+.comparison-workspace { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 1.1rem; align-items: start; }
+.selector, .comparison { display: grid; gap: 1rem; min-width: 0; padding: 1.1rem; border: 1px solid #e2e8f0; border-radius: 1rem; background: white; box-shadow: 0 4px 20px #0f172a05; }
+.selector { gap: .8rem; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+h2 { margin: 0; color: #172033; font-size: 1rem; letter-spacing: -.02em; }
+.section-heading p { margin: .35rem 0 0; color: #64748b; font-size: .76rem; line-height: 1.6; }
+.count-badge { padding: .25rem .55rem; color: #1d4ed8; font-size: .78rem; font-weight: 650; background: #eff6ff; border-radius: 7px; }
+.filters { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.filters select { min-width: 0; width: 100%; height: 2.1rem; padding: 0 .45rem; color: #475569; font-size: .76rem; background: #fff; border: 1px solid #dbe3ed; border-radius: .45rem; }
+.text-button { flex-shrink: 0; padding: .2rem 0; color: #1d4ed8; font: inherit; font-size: .76rem; background: transparent; border: 0; cursor: pointer; }
+.text-button:disabled { color: #94a3b8; cursor: default; }
+.selector-meta { display: flex; justify-content: space-between; align-items: center; color: #64748b; font-size: .75rem; }
+.model-options { display: grid; align-content: start; gap: .5rem; max-height: 495px; overflow-y: auto; scrollbar-gutter: stable; }
+.model-option { display: flex; gap: .6rem; align-items: flex-start; min-width: 0; padding: .7rem .65rem; background: #fff; border: 1px solid #e8edf4; border-radius: .65rem; cursor: pointer; }
+.model-option.selected { background: #f5f9ff; border-color: #bfdbfe; }
+.model-option input { flex-shrink: 0; width: 1rem; height: 1rem; margin: .1rem 0 0; accent-color: #2563eb; }
+.option-content { display: grid; flex: 1; gap: .25rem; min-width: 0; }
+.option-content strong { color: #1e293b; font-size: .8rem; font-weight: 600; overflow-wrap: anywhere; }
+.option-content code { color: #64748b; font-size: .68rem; overflow-wrap: anywhere; }
+.option-provider { display: flex; gap: .4rem; color: #64748b; font-size: .7rem; }
+.option-provider small { color: #9a6700; }
+.unit-chip { display: inline-flex; flex-shrink: 0; align-items: center; padding: .2rem .4rem; color: #1e40af; font-size: .65rem; font-weight: 600; background: #eff6ff; border-radius: 5px; }
+.unit-chip.points { color: #92400e; background: #fffbeb; }
+.selector-empty { padding: 1rem .5rem; color: #64748b; font-size: .8rem; line-height: 1.6; }
+.selector-footer { padding-top: .7rem; color: #64748b; font-size: .72rem; border-top: 1px solid #edf1f6; }
+.selected-models { display: flex; flex-wrap: wrap; gap: .4rem; max-height: 110px; overflow: auto; }
+.selected-models:empty { display: none; }
+.selected-chip { display: inline-flex; gap: .35rem; align-items: center; max-width: 100%; padding: .35rem .5rem; color: #1d4ed8; font: inherit; font-size: .7rem; background: #eff6ff; border: 1px solid #dbeafe; border-radius: 6px; cursor: pointer; }
+.selected-chip span { min-width: 0; overflow-wrap: anywhere; }
+.selected-chip .el-icon { flex-shrink: 0; }
+.comparison-summary { display: flex; flex-wrap: wrap; gap: .8rem 1.3rem; align-items: center; padding: .9rem 1rem; background: #f8fafc; border: 1px solid #e8edf4; border-radius: .7rem; }
+.summary-count { display: grid; gap: .2rem; }
+.summary-count strong { color: #172033; font-size: 1.3rem; }
+.summary-count span { color: #64748b; font-size: .7rem; }
+.summary-range { display: flex; gap: .65rem; flex-wrap: wrap; align-items: center; color: #64748b; font-size: .73rem; }
+.summary-range b { color: #1e293b; font-variant-numeric: tabular-nums; }
+.table-heading { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin: .15rem 0 .6rem; }
+.table-heading h3 { margin: 0; color: #334155; font-size: .8rem; }
+.table-heading > span { color: #64748b; font-size: .7rem; }
+.table-wrap { overflow: auto; max-height: 560px; border: 1px solid #e7edf5; border-radius: .7rem; }
+table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .75rem; }
+th, td { padding: .75rem .7rem; text-align: left; border-bottom: 1px solid #edf1f6; white-space: nowrap; }
+thead th { position: sticky; top: 0; color: #64748b; font-size: .68rem; font-weight: 600; background: #f8fafc; }
+tbody tr:hover { background: #f8fbff; }
+tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+tbody th { min-width: 180px; max-width: 245px; white-space: normal; overflow-wrap: anywhere; }
+tbody th > strong { display: block; color: #172033; font-size: .78rem; }
+tbody th > span { display: flex; gap: .4rem; align-items: center; margin-top: .35rem; color: #64748b; font-size: .7rem; font-weight: 400; }
+td { color: #172033; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+td.missing { color: #94a3b8; font-family: inherit; font-size: .7rem; }
+.disabled-badge { padding: .1rem .3rem; color: #92400e; font-size: .62rem; background: #fffbeb; border-radius: 4px; }
+.comparison-note { margin: 0; color: #64748b; font-size: .72rem; line-height: 1.7; }
+.error-banner { margin: 0; padding: .8rem 1rem; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: .7rem; }
+@media (max-width: 1100px) { .comparison-workspace { grid-template-columns: 280px minmax(0, 1fr); gap: .8rem; } .selector, .comparison { padding: .85rem; } }
+@media (max-width: 760px) { .comparison-workspace { grid-template-columns: minmax(0, 1fr); } .model-options { max-height: 290px; } }
 </style>

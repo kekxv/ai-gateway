@@ -46,6 +46,7 @@ import type {
 } from '@/api/types'
 import PageHeader from '@/components/common/PageHeader.vue'
 import ResourceStatusGroup from '@/components/common/ResourceStatusGroup.vue'
+import ViewStyleToggle from '@/components/common/ViewStyleToggle.vue'
 import BalanceOverviewDialog from '@/components/providers/BalanceOverviewDialog.vue'
 import ProviderFormDrawer from '@/components/providers/ProviderFormDrawer.vue'
 import ModelPriceSyncDialog from '@/components/providers/ModelPriceSyncDialog.vue'
@@ -66,6 +67,10 @@ interface ProviderSyncSession {
 const providers = ref<ProviderResponse[]>([])
 const router = useRouter()
 const searchText = ref('')
+const providerViewStyle = ref<'list' | 'card'>(localStorage.getItem('gateway.providers.view') === 'card' ? 'card' : 'list')
+function saveProviderViewStyle(value: 'list' | 'card'): void {
+  localStorage.setItem('gateway.providers.view', value)
+}
 const loading = ref(true)
 const loadError = ref('')
 const notice = ref<{ type: NoticeType; text: string } | null>(null)
@@ -770,6 +775,7 @@ onBeforeUnmount(() => {
         >
           <template #prefix><ElIcon><Search /></ElIcon></template>
         </ElInput>
+        <ViewStyleToggle v-model="providerViewStyle" label="供应商" @update:model-value="saveProviderViewStyle" />
       </div>
 
       <div v-if="loading" class="provider-loading" aria-label="正在加载供应商">
@@ -799,7 +805,7 @@ onBeforeUnmount(() => {
           title="启用中"
           :count="enabledProviders.length"
         >
-          <div class="providers-grid">
+          <div class="providers-grid" :class="`is-${providerViewStyle}`">
             <ProviderCard
               v-for="provider in enabledProviders"
               :key="provider.id"
@@ -824,7 +830,7 @@ onBeforeUnmount(() => {
           title="已停用"
           :count="disabledProviders.length"
         >
-          <div class="providers-grid">
+          <div class="providers-grid" :class="`is-${providerViewStyle}`">
             <ProviderCard
               v-for="provider in disabledProviders"
               :key="provider.id"
@@ -961,6 +967,46 @@ onBeforeUnmount(() => {
   gap: 0.75rem;
 }
 
+.providers-grid.is-list { grid-template-columns: minmax(0, 1fr); }
+.providers-grid.is-list :deep(.provider-card) {
+  display: grid;
+  grid-template-columns: minmax(12rem, 0.8fr) minmax(0, 2fr) auto;
+  gap: 0.5rem 1.25rem;
+  align-items: center;
+  padding: 0.8rem 1rem;
+  border-radius: 0.85rem;
+}
+.providers-grid.is-list :deep(.card-header) { grid-column: 1; grid-row: 1; margin: 0; }
+.providers-grid.is-list :deep(.card-actions) { grid-column: 3; grid-row: 1 / span 2; max-width: 21rem; margin: 0; }
+.providers-grid.is-list :deep(.card-body) {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(12rem, 0.8fr);
+  gap: 0.35rem 1rem;
+  min-width: 0;
+}
+.providers-grid.is-list :deep(.info-section) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.8rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.providers-grid.is-list :deep(.info-row:nth-child(n + 4)) { display: none; }
+.providers-grid.is-list :deep(.protocols-section) { padding: 0; border: 0; }
+.providers-grid.is-list :deep(.section-title) { display: none; }
+.providers-grid.is-list :deep(.protocols-grid) { flex-direction: row; flex-wrap: wrap; gap: 0.35rem; }
+.providers-grid.is-list :deep(.protocol-item) { max-width: 100%; padding: 0; background: transparent; border: 0; }
+.providers-grid.is-list :deep(.protocol-details) { display: none; }
+
+@media (max-width: 1050px) {
+  .providers-grid.is-list :deep(.provider-card) { grid-template-columns: minmax(0, 1fr) auto; }
+  .providers-grid.is-list :deep(.card-body) { grid-column: 1; grid-row: 2; }
+  .providers-grid.is-list :deep(.card-actions) { grid-column: 2; grid-row: 1 / span 2; }
+}
+
 @media (max-width: 640px) {
   .provider-toolbar {
     align-items: stretch;
@@ -972,9 +1018,13 @@ onBeforeUnmount(() => {
   }
 
   .provider-loading,
-  .providers-grid {
+  .providers-grid,
+  .providers-grid.is-list {
     grid-template-columns: 1fr;
   }
+
+  .providers-grid.is-list :deep(.provider-card) { display: flex; flex-direction: column; align-items: stretch; }
+  .providers-grid.is-list :deep(.card-body) { display: flex; }
 
   .resource-groups {
     padding: 0.75rem;

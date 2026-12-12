@@ -2,56 +2,49 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { ModelResponse, ModelRouteResponse, ProviderModel, ProviderResponse } from '@/api/types'
+import type { ProviderModel, ProviderResponse } from '@/api/types'
 import { routes } from '@/router'
 import ModelPriceComparisonView from '@/views/ModelPriceComparisonView.vue'
 
-const model: ModelResponse = {
-  id: 1, canonical_name: 'gpt', display_name: 'GPT', category: 'openai',
-  input_price_per_million: '2', output_price_per_million: '8',
-  cache_read_price_per_million: '0.5', cache_write_price_per_million: '1',
-  enabled: true, routing_strategy: 'weighted_random', price_multiplier: 2,
-  created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z',
-  price_tiers: [{ id: 4, max_input_tokens: null, input_price_per_million: '3', output_price_per_million: '10', cache_read_price_per_million: '1', cache_write_price_per_million: '2' }],
-  time_price_rules: [{ id: 5, weekdays: [0], start_time: '08:00:00', end_time: '09:00:00', input_price_per_million: '1', output_price_per_million: '4', cache_read_price_per_million: '0', cache_write_price_per_million: '0' }],
-}
-const secondModel: ModelResponse = { ...model, id: 2, display_name: 'Claude', canonical_name: 'claude', category: 'claude', price_tiers: [], time_price_rules: [] }
 const provider: ProviderResponse = {
   id: 11, name: '主供应商', enabled: true, has_credential: true,
-  proxy: { mode: 'inherit', url: null, auth_type: null, has_auth: false }, auto_load_models: false, model_sync_interval_seconds: 3600,
-  last_model_sync_at: null, cost_multiplier: '9', public_multiplier: '1',
-  protocols: [{ id: 111, protocol: 'openai', base_url: 'https://example.test', websocket_url: null, responses_websocket_url: null, has_extra_headers: false, supports_responses: true, enabled: true }],
+  proxy: { mode: 'inherit', url: null, auth_type: null, has_auth: false },
+  auto_load_models: false, model_sync_interval_seconds: 3600, last_model_sync_at: null,
+  cost_multiplier: '9', public_multiplier: '3',
+  protocols: [{ id: 111, protocol: 'openai', base_url: 'https://example.test', websocket_url: null, has_extra_headers: false, supports_responses: true, enabled: true }],
 }
-const secondary: ProviderResponse = { ...provider, id: 12, name: '备用供应商', public_multiplier: '3' }
-const route: ModelRouteResponse = { id: 101, model_id: 1, provider_id: 11, provider_model_id: 71, upstream_model: 'native', weight: 100, enabled: true, source: 'manual', runtime_state: 'closed', consecutive_failures: 0, disabled_until: null, last_error_code: null, last_error_at: null }
+const secondary = { ...provider, id: 12, name: '备用供应商', enabled: false }
 const internal: ProviderModel = {
-  id: 71, provider_id: 11, upstream_name: 'native', display_name: '内部 GPT', pricing_unit: 'money',
+  id: 71, provider_id: 11, upstream_name: 'native-chat', display_name: '内部聊天', pricing_unit: 'money',
   model_types: ['text'], pi_context_window: null, pi_max_tokens: null, pi_reasoning: null,
-  input_price_per_million: '0.1', output_price_per_million: '0.2', cache_read_price_per_million: '0',
+  input_price_per_million: '0.10000001', output_price_per_million: '0.2', cache_read_price_per_million: '0E-8',
   cache_write_price_per_million: null, cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null,
 }
+const other = { ...internal, id: 72, provider_id: 12, pricing_unit: 'points' as const, input_price_per_million: '5', output_price_per_million: '6' }
+const unpriced = { ...internal, id: 73, upstream_name: 'native-image', display_name: '图像专用', input_price_per_million: null, output_price_per_million: null }
 const server = setupServer()
+let publicRequests = 0
 beforeAll(() => { server.listen({ onUnhandledRequest: 'error' }) })
 afterEach(() => { server.resetHandlers() })
 afterAll(() => { server.close() })
 beforeEach(() => {
+  publicRequests = 0
   server.use(
-    http.get('/admin/models', () => HttpResponse.json([model, secondModel])),
-    http.get('/admin/model-routes', () => HttpResponse.json([route, { ...route, id: 102, provider_id: 12, provider_model_id: 72 }, { ...route, id: 103, model_id: 2 }])),
+    http.get('/admin/models', () => { publicRequests++; return HttpResponse.json([]) }),
+    http.get('/admin/model-routes', () => { publicRequests++; return HttpResponse.json([]) }),
     http.get('/admin/providers', () => HttpResponse.json([provider, secondary])),
-    http.get('/admin/providers/11/models', () => HttpResponse.json([internal])),
-    http.get('/admin/providers/12/models', () => HttpResponse.json([{ ...internal, id: 72, provider_id: 12, pricing_unit: 'points', input_price_per_million: '5', output_price_per_million: '6' }])),
+    http.get('/admin/providers/11/models', () => HttpResponse.json([internal, unpriced])),
+    http.get('/admin/providers/12/models', () => HttpResponse.json([other])),
   )
 })
-
 async function open() {
   const wrapper = mount(ModelPriceComparisonView)
   await flushPromises()
   return wrapper
 }
 
-describe('独立模型价格对比页', () => {
-  it('提供管理员独立路由且加载真实页面', async () => {
+describe('供应商模型成本对比', () => {
+  it('保留管理员独立路由', async () => {
     const page = routes.find(item => item.path === '/')?.children?.find(item => item.name === 'model-price-comparison')
     expect(page?.path).toBe('model-price-comparison')
     expect(page?.meta?.requiresAdmin).toBe(true)
@@ -59,58 +52,104 @@ describe('独立模型价格对比页', () => {
     expect((await loader()).default).toBe(ModelPriceComparisonView)
   })
 
-  it('分别计算公共 Model、tier、时段的售价范围，内部值只从关联 ID 读取', async () => {
+  it('直接选择供应商模型：不依赖公共模型或路由，同名上游按供应商区分', async () => {
     const wrapper = await open()
-    const base = wrapper.get('[data-test="comparison-row-1-base"]')
-    expect(base.get('[data-price="input"]').text()).toBe('4 – 12')
-    expect(base.get('[data-price="output"]').text()).toBe('16 – 48')
-    const tier = wrapper.get('[data-test="comparison-row-1-tier-4"]')
-    expect(tier.get('[data-price="input"]').text()).toBe('6 – 18')
-    const time = wrapper.get('[data-test="comparison-row-1-time-5"]')
-    expect(time.get('[data-price="input"]').text()).toBe('2 – 6')
-    expect(time.text()).toContain('周一')
-    const cost = wrapper.get('[data-test="comparison-row-1-internal-101"]')
-    expect(cost.get('[data-price="input"]').text()).toBe('0.1')
-    expect(cost.get('[data-price="output"]').text()).toBe('0.2')
-    expect(cost.get('[data-price="cacheRead"]').text()).toBe('0')
-    expect(cost.get('[data-price="cacheWrite"]').text()).toBe('未配置')
-    expect(wrapper.findAll('[data-test="comparison-row-1-tier-4"]')).toHaveLength(1)
-    expect(wrapper.get('[data-test="comparison-summary"]').text()).toContain('可用供应商 2')
+    expect(wrapper.find('[data-test="select-provider-model-71"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="select-provider-model-72"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="select-provider-model-73"]').exists()).toBe(true)
+    await wrapper.get('[data-test="select-provider-model-72"]').setValue(true)
+    const row = wrapper.get('[data-test="comparison-provider-model-72"]')
+    expect(row.text()).toContain('备用供应商')
+    expect(row.text()).toContain('已停用')
+    expect(row.get('[data-price="input"]').text()).toBe('5')
+    expect(wrapper.findAll('[data-test="comparison-provider-model-71"]')).toHaveLength(1)
+    expect(publicRequests).toBe(0)
     wrapper.unmount()
   })
 
-  it('区分货币和积分内部区间并支持移除和重新选择多个模型', async () => {
+  it('保留八位精度、明确零值和未知价格，供应商倍率不改变配置价', async () => {
     const wrapper = await open()
-    expect(wrapper.get('[data-test="comparison-row-1-internal-102"]').text()).toContain('积分')
-    const summary = wrapper.get('[data-test="comparison-summary"]').text()
-    expect(summary).toContain('货币')
-    expect(summary).toContain('积分')
-    await wrapper.get('input[aria-label="选择模型 Claude"]').setValue(false)
-    expect(wrapper.find('[data-test="comparison-row-2-base"]').exists()).toBe(false)
-    await wrapper.get('input[aria-label="选择模型 Claude"]').setValue(true)
-    expect(wrapper.find('[data-test="comparison-row-2-base"]').exists()).toBe(true)
+    const row = wrapper.get('[data-test="comparison-provider-model-71"]')
+    expect(row.get('[data-price="input"]').text()).toBe('0.10000001')
+    expect(row.get('[data-price="output"]').text()).toBe('0.2')
+    expect(row.get('[data-price="cacheRead"]').text()).toBe('0')
+    expect(row.get('[data-price="cacheWrite"]').text()).toBe('未配置')
+    expect(row.get('[data-price="cacheWrite30m"]').text()).toBe('未配置')
     wrapper.unmount()
   })
 
-  it('缺失内部价格不从公共价推算，未选模型显示空状态', async () => {
-    server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([])))
+  it('搜索同时匹配供应商、上游名称和内部名称，并与供应商/单位/价格筛选组合', async () => {
     const wrapper = await open()
-    expect(wrapper.get('[data-test="comparison-row-1-internal-101"]').get('[data-price="input"]').text()).toBe('未配置')
-    await wrapper.get('input[aria-label="选择模型 GPT"]').setValue(false)
-    await wrapper.get('input[aria-label="选择模型 Claude"]').setValue(false)
-    expect(wrapper.text()).toContain('请选择一个或多个公共模型')
+    await wrapper.get('[data-test="comparison-search"]').setValue('  内部聊天  ')
+    expect(wrapper.findAll('.model-option')).toHaveLength(2)
+    await wrapper.get('[data-test="comparison-provider-filter"]').setValue('12')
+    expect(wrapper.findAll('.model-option')).toHaveLength(1)
+    await wrapper.get('[data-test="comparison-unit-filter"]').setValue('money')
+    expect(wrapper.findAll('.model-option')).toHaveLength(0)
+    expect(wrapper.text()).toContain('没有匹配的供应商模型')
+    await wrapper.get('[data-test="comparison-reset-filters"]').trigger('click')
+    expect(wrapper.findAll('.model-option')).toHaveLength(3)
+    await wrapper.get('[data-test="comparison-search"]').setValue('主供应商')
+    expect(wrapper.findAll('.model-option')).toHaveLength(2)
+    await wrapper.get('[data-test="comparison-search"]').setValue('native-image')
+    expect(wrapper.findAll('.model-option')).toHaveLength(1)
+    await wrapper.get('[data-test="comparison-pricing-filter"]').setValue('configured')
+    expect(wrapper.findAll('.model-option')).toHaveLength(0)
     wrapper.unmount()
   })
 
-  it('显示空目录与接口错误并可重试', async () => {
-    server.use(http.get('/admin/models', () => new HttpResponse(null, { status: 503 })))
+  it('筛选不清空已选项，只批量选择筛选结果，支持移除与清空选择', async () => {
+    const wrapper = await open()
+    await wrapper.get('[data-test="comparison-clear"]').trigger('click')
+    await wrapper.get('[data-test="comparison-provider-filter"]').setValue('12')
+    await wrapper.get('[data-test="comparison-select-filtered"]').trigger('click')
+    expect(wrapper.findAll('[data-test^="comparison-provider-model-"]')).toHaveLength(1)
+    expect(wrapper.find('[data-test="comparison-provider-model-72"]').exists()).toBe(true)
+    await wrapper.get('[data-test="comparison-provider-filter"]').setValue('11')
+    expect(wrapper.find('[data-test="comparison-provider-model-72"]').exists()).toBe(true)
+    await wrapper.get('[data-test="comparison-select-filtered"]').trigger('click')
+    expect(wrapper.findAll('[data-test^="comparison-provider-model-"]')).toHaveLength(3)
+    expect(wrapper.get('[data-test="comparison-summary"]').text()).toContain('货币')
+    expect(wrapper.get('[data-test="comparison-summary"]').text()).toContain('积分')
+    await wrapper.get('[data-test="remove-provider-model-72"]').trigger('click')
+    expect(wrapper.find('[data-test="comparison-provider-model-72"]').exists()).toBe(false)
+    await wrapper.get('[data-test="comparison-clear"]').trigger('click')
+    expect(wrapper.text()).toContain('选择供应商模型开始对比')
+    wrapper.unmount()
+  })
+
+  it('全为零的基础价格也属于已配置', async () => {
+    server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([{ ...internal, input_price_per_million: '0', output_price_per_million: '0' }])))
+    const wrapper = await open()
+    await wrapper.get('[data-test="comparison-pricing-filter"]').setValue('configured')
+    expect(wrapper.find('[data-test="select-provider-model-71"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('刷新保留有效选择并移除已删除模型，不自动重新选择', async () => {
+    const wrapper = await open()
+    await wrapper.get('[data-test="comparison-clear"]').trigger('click')
+    await wrapper.get('[data-test="select-provider-model-72"]').setValue(true)
+    server.use(http.get('/admin/providers/12/models', () => HttpResponse.json([])))
+    await wrapper.get('[data-test="comparison-refresh"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-test^="comparison-provider-model-"]')).toHaveLength(0)
+    expect(wrapper.find('[data-test="select-provider-model-72"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('空目录或供应商请求失败时正确提示，支持重试', async () => {
+    server.use(http.get('/admin/providers/12/models', () => new HttpResponse(null, { status: 503 })))
     const wrapper = await open()
     expect(wrapper.get('[role="alert"]').text()).toContain('503')
-    server.use(http.get('/admin/models', () => HttpResponse.json([])))
+    server.use(
+      http.get('/admin/providers/11/models', () => HttpResponse.json([])),
+      http.get('/admin/providers/12/models', () => HttpResponse.json([])),
+    )
     await wrapper.get('[data-test="comparison-refresh"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('暂无可比较的公共模型')
+    expect(wrapper.text()).toContain('暂无供应商模型')
     wrapper.unmount()
   })
 })

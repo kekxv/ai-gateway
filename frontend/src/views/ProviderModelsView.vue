@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
-import { ElButton, ElInput, ElInputNumber, ElLoading, ElMessage, ElTable, ElTableColumn } from 'element-plus'
+import { ElButton, ElEmpty, ElIcon, ElInput, ElInputNumber, ElMessage, ElTag } from 'element-plus'
+import { Plus, Search, Setting } from '@element-plus/icons-vue'
 import 'element-plus/theme-chalk/el-button.css'
 import 'element-plus/theme-chalk/el-input.css'
 import 'element-plus/theme-chalk/el-input-number.css'
-import 'element-plus/theme-chalk/el-table.css'
-import 'element-plus/theme-chalk/el-loading.css'
+import 'element-plus/theme-chalk/el-tag.css'
+import 'element-plus/theme-chalk/el-empty.css'
 import { createProviderModel, createPublicModelForProviderModel, getProvider, listProviderModels, updateProviderModel } from '@/api/providers'
 import { createModelRoute, listModels, listModelRoutes } from '@/api/models'
 import { ApiError } from '@/api/client'
 import type { ProviderModel, ProviderModelCreate } from '@/api/types'
 import PageHeader from '@/components/common/PageHeader.vue'
+import ViewStyleToggle from '@/components/common/ViewStyleToggle.vue'
+import { multiplyDecimals } from '@/utils/decimal'
 
-const vLoading = ElLoading.directive
 const route = useRoute()
 const providerId = computed(() => Number(route.params.providerId))
 const name = ref('供应商')
@@ -32,6 +34,11 @@ const saving = ref(false)
 const editing = ref<ProviderModel | null>(null)
 const formOpen = ref(false)
 const search = ref('')
+const viewStyle = ref<'list' | 'card'>(localStorage.getItem('gateway.provider-models.view') === 'card' ? 'card' : 'list')
+function saveViewStyle(value: 'list' | 'card'): void {
+  viewStyle.value = value
+  localStorage.setItem('gateway.provider-models.view', value)
+}
 let controller = new AbortController()
 let generation = 0
 let publicGeneration = 0
@@ -48,6 +55,9 @@ function empty(): ProviderModelCreate {
     input_price_per_million: null, output_price_per_million: null,
     cache_read_price_per_million: null, cache_write_price_per_million: null,
     cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null }
+}
+function displayPrice(value: string | null): string {
+  return value == null ? '未配置' : multiplyDecimals(value).replace(/0+$/, '').replace(/\.$/, '')
 }
 function normalizeInternalPrice(value: string): string | null {
   const trimmed = value.trim()
@@ -76,6 +86,7 @@ async function load(): Promise<void> {
     if (current.signal.aborted || requestGeneration !== generation) return
     name.value = provider.name
     models.value = rows
+    selectedPublicModels.value = Object.fromEntries(rows.map(model => [model.id, selectedPublicModels.value[model.id] ?? null]))
     publicModels.value = publicRows
     routes.value = routeRows
   } catch (e) { if (!current.signal.aborted && requestGeneration === generation) error.value = e instanceof Error ? e.message : '加载失败' }
@@ -188,23 +199,48 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
     <RouterLink to="/providers">← 供应商管理</RouterLink>
     <PageHeader :title="`${name} · 供应商模型`" description="配置上游模型的内部价格或积分，在对外模型页面关联使用。" />
     <div class="toolbar">
-      <ElInput v-model="search" placeholder="搜索上游模型" aria-label="搜索上游模型" />
-      <ElButton type="primary" data-test="create-provider-model" :disabled="saving" @click="edit(null)">添加模型</ElButton>
-      <ElButton :loading="loading" :disabled="saving" @click="load">刷新</ElButton>
+      <div class="toolbar-search"><ElInput v-model="search" placeholder="搜索上游模型、内部名称" aria-label="搜索上游模型"><template #prefix><ElIcon><Search /></ElIcon></template></ElInput></div>
+      <div class="toolbar-actions">
+        <ViewStyleToggle :model-value="viewStyle" label="供应商模型" @update:model-value="saveViewStyle" />
+        <ElButton type="primary" data-test="create-provider-model" :disabled="saving" @click="edit(null)"><ElIcon><Plus /></ElIcon>添加模型</ElButton>
+        <ElButton :loading="loading" :disabled="saving" @click="load">刷新</ElButton>
+      </div>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
-    <ElTable v-loading="loading" :data="filtered" empty-text="暂无供应商模型，请添加或从供应商列表同步">
-      <ElTableColumn prop="upstream_name" label="上游模型" min-width="200" />
-      <ElTableColumn prop="display_name" label="内部名称" min-width="150" />
-      <ElTableColumn label="计价单位"><template #default="{ row }">{{ row.pricing_unit === 'points' ? '积分' : '价格' }}</template></ElTableColumn>
-      <ElTableColumn label="输入 / 百万 Token" min-width="160"><template #default="{ row }">{{ row.input_price_per_million ?? '未配置' }}</template></ElTableColumn>
-      <ElTableColumn label="输出 / 百万 Token" min-width="160"><template #default="{ row }">{{ row.output_price_per_million ?? '未配置' }}</template></ElTableColumn>
-      <ElTableColumn label="关联对外模型" min-width="250"><template #default="{ row }">
-        <span :data-test="`linked-public-models-${row.id}`">{{ linkedModels(row.id).join('、') || '未关联' }}</span>
-        <div class="association"><select v-model.number="selectedPublicModels[row.id]" aria-label="选择对外模型"><option :value="null">选择对外模型</option><option v-for="model in publicModels" :key="model.id" :value="model.id">{{ model.display_name }}</option></select><ElButton size="small" :disabled="selectedPublicModels[row.id] == null || associating !== null" :loading="associating === row.id" @click="associate(row.id)">关联</ElButton></div>
-      </template></ElTableColumn>
-      <ElTableColumn label="操作"><template #default="{ row }"><ElButton :data-test="`edit-provider-model-${row.id}`" :disabled="saving" @click="editRow(row as ProviderModel)">快速配置</ElButton><ElButton :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row as ProviderModel)">创建公共模型并关联</ElButton></template></ElTableColumn>
-    </ElTable>
+    <div v-if="loading" class="model-loading" role="status">正在加载供应商模型…</div>
+    <ElEmpty v-else-if="filtered.length === 0" description="暂无匹配的供应商模型" />
+    <div v-else-if="viewStyle === 'list'" class="models-table-wrap">
+      <table class="models-table">
+        <thead><tr><th>上游模型</th><th>计价单位</th><th>输入 / 百万 Token</th><th>输出 / 百万 Token</th><th>关联公共模型</th><th>操作</th></tr></thead>
+        <tbody><tr v-for="row in filtered" :key="row.id">
+          <th><div class="model-primary">{{ row.upstream_name }}</div><div class="model-secondary">{{ row.display_name || '未设置内部名称' }}</div></th>
+          <td><ElTag size="small" :type="row.pricing_unit === 'points' ? 'warning' : 'info'">{{ row.pricing_unit === 'points' ? '积分' : '价格' }}</ElTag></td>
+          <td class="numeric">{{ row.input_price_per_million ?? '未配置' }}</td><td class="numeric">{{ row.output_price_per_million ?? '未配置' }}</td>
+          <td><div :data-test="`linked-public-models-${row.id}`" class="linked-list">{{ linkedModels(row.id).join('、') || '未关联公共模型' }}</div><div class="association"><select v-model.number="selectedPublicModels[row.id]" aria-label="选择对外模型"><option :value="null">选择已有模型</option><option v-for="model in publicModels" :key="model.id" :value="model.id">{{ model.display_name }}</option></select><ElButton size="small" :disabled="selectedPublicModels[row.id] == null || associating !== null" :loading="associating === row.id" @click="associate(row.id)">关联</ElButton></div></td>
+          <td><div class="row-actions"><ElButton size="small" :data-test="`edit-provider-model-${row.id}`" :disabled="saving" @click="editRow(row)"><ElIcon><Setting /></ElIcon>配置</ElButton><ElButton size="small" type="primary" plain :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row)">创建关联</ElButton></div></td>
+        </tr></tbody>
+      </table>
+    </div>
+    <div v-else class="models-card-grid">
+      <article v-for="row in filtered" :key="row.id" class="upstream-card" :data-test="`provider-model-card-${row.id}`">
+        <div class="upstream-card-head">
+          <div class="upstream-identity"><h3>{{ row.display_name || row.upstream_name }}</h3><code>{{ row.upstream_name }}</code></div>
+          <ElTag size="small" :type="row.pricing_unit === 'points' ? 'warning' : 'primary'" effect="light">{{ row.pricing_unit === 'points' ? '积分' : '货币' }}</ElTag>
+        </div>
+        <div class="model-capabilities"><span v-if="row.pi_context_window">{{ new Intl.NumberFormat('zh-CN').format(row.pi_context_window) }} 上下文</span><span v-if="row.pi_reasoning">支持推理</span><span v-if="!row.pi_context_window && !row.pi_reasoning">标准上游模型</span></div>
+        <section class="upstream-pricing" aria-label="供应商模型内部费率">
+          <div class="price-caption">内部费率 <span>每百万 Token</span></div>
+          <div class="upstream-price-grid"><div><span>输入</span><strong>{{ displayPrice(row.input_price_per_million) }}</strong></div><div><span>输出</span><strong>{{ displayPrice(row.output_price_per_million) }}</strong></div></div>
+          <div class="cache-prices"><span>缓存读取 <b>{{ displayPrice(row.cache_read_price_per_million) }}</b></span><span>缓存写入 <b>{{ displayPrice(row.cache_write_price_per_million) }}</b></span></div>
+        </section>
+        <div class="upstream-linked">
+          <div class="linked-heading"><span>关联公共模型</span><span>{{ linkedModels(row.id).length }} 个</span></div>
+          <div :data-test="`linked-public-models-${row.id}`" class="linked-tags"><span v-for="(linked, index) in linkedModels(row.id)" :key="index" :title="linked">{{ linked }}</span><small v-if="!linkedModels(row.id).length">暂无关联，可选择已有模型</small></div>
+          <div class="association"><select v-model.number="selectedPublicModels[row.id]" aria-label="选择对外模型"><option :value="null">选择已有公共模型</option><option v-for="model in publicModels" :key="model.id" :value="model.id">{{ model.display_name }}</option></select><ElButton size="small" :disabled="selectedPublicModels[row.id] == null || associating !== null" :loading="associating === row.id" @click="associate(row.id)">关联</ElButton></div>
+        </div>
+        <div class="row-actions card-footer"><ElButton size="small" :data-test="`edit-provider-model-${row.id}`" :disabled="saving" @click="editRow(row)"><ElIcon><Setting /></ElIcon>快速配置</ElButton><ElButton size="small" type="primary" plain :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row)">创建公共模型并关联</ElButton></div>
+      </article>
+    </div>
     <section v-if="formOpen" class="editor" aria-label="内部模型配置">
       <h2>{{ editing === null ? '添加供应商模型' : '内部模型配置' }}</h2>
       <form @submit.prevent="save">
@@ -236,12 +272,57 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
 
 <style scoped>
 .provider-models { display: grid; gap: 1.25rem; }
-.toolbar { display: flex; gap: .75rem; }
-.toolbar .el-input { max-width: 24rem; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .75rem; padding: 1rem; background: var(--gateway-surface, white); border: 1px solid var(--gateway-border); border-radius: 1rem; }
+.toolbar-search { flex: 1 1 18rem; max-width: 32rem; }
+.toolbar-actions, .row-actions { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.view-switch { display: inline-flex; gap: .2rem; padding: .2rem; background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: .65rem; }
+.view-switch button { display: inline-flex; gap: .35rem; align-items: center; padding: .4rem .65rem; color: #64748b; font: inherit; font-size: .82rem; background: transparent; border: 0; border-radius: .45rem; cursor: pointer; }
+.view-switch button.active { color: #1d4ed8; background: white; box-shadow: 0 1px 3px #0f172a1f; }
+.models-table-wrap { overflow: auto; background: white; border: 1px solid var(--gateway-border); border-radius: 1rem; }
+.models-table { width: 100%; border-collapse: collapse; text-align: left; }
+.models-table th, .models-table td { padding: .85rem 1rem; border-bottom: 1px solid #e8edf4; }
+.models-table thead th { color: #64748b; font-size: .77rem; font-weight: 700; background: #f8fafc; white-space: nowrap; }
+.models-table tbody tr:last-child th, .models-table tbody tr:last-child td { border-bottom: 0; }
+.models-table tbody tr:hover { background: #f8fbff; }
+.models-table tbody th { min-width: 13rem; font-weight: 600; }
+.model-primary { color: #172033; font: 600 .9rem ui-monospace, SFMono-Regular, Menlo, monospace; }
+.model-secondary { margin-top: .25rem; color: #94a3b8; font-size: .77rem; font-weight: 400; }
+.numeric { color: #172033; font: 600 .85rem ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.linked-list { max-width: 20rem; color: #52627a; font-size: .82rem; line-height: 1.5; }
+.models-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); gap: 1rem; align-items: stretch; }
+.upstream-card { display: flex; flex-direction: column; gap: .8rem; min-width: 0; padding: 1rem; background: white; border: 1px solid #e2e8f0; border-radius: .85rem; box-shadow: 0 3px 12px #0f172a04; }
+.upstream-card-head { display: flex; justify-content: space-between; gap: .6rem; align-items: flex-start; }
+.upstream-identity { min-width: 0; }
+.upstream-card h3 { margin: 0; color: #172033; font-size: .95rem; line-height: 1.5; overflow-wrap: anywhere; }
+.upstream-card code { display: block; margin-top: .25rem; color: #64748b; font-size: .7rem; overflow-wrap: anywhere; }
+.upstream-card-head > .el-tag { flex-shrink: 0; }
+.model-capabilities { display: flex; flex-wrap: wrap; gap: .4rem; color: #64748b; font-size: .65rem; }
+.model-capabilities span { padding: .2rem .4rem; background: #f1f5f9; border-radius: 4px; }
+.upstream-pricing { overflow: hidden; background: #f8fafc; border: 1px solid #e8edf4; border-radius: .65rem; }
+.price-caption { display: flex; justify-content: space-between; padding: .5rem .7rem 0; color: #475569; font-size: .7rem; }
+.price-caption > span { color: #64748b; font-size: .65rem; }
+.upstream-price-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .6rem; padding: .65rem .7rem; }
+.upstream-price-grid > div { display: grid; gap: .3rem; min-width: 0; }
+.upstream-price-grid span { color: #64748b; font-size: .7rem; }
+.upstream-price-grid strong { color: #172033; font: 600 1.2rem ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.cache-prices { display: flex; flex-wrap: wrap; gap: .35rem 1rem; padding: .5rem .7rem; color: #64748b; font-size: .65rem; border-top: 1px solid #e8edf4; }
+.cache-prices b { margin-left: .2rem; color: #475569; font-weight: 500; }
+.upstream-linked { display: grid; gap: .6rem; margin-bottom: auto; }
+.linked-heading { display: flex; justify-content: space-between; color: #64748b; font-size: .7rem; }
+.linked-tags { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .3rem; max-height: 6rem; overflow: auto; }
+.linked-tags > span { max-width: 100%; padding: .2rem .4rem; color: #475569; font-size: .7rem; background: #f1f5f9; border-radius: 4px; overflow-wrap: anywhere; }
+.linked-tags > small { color: #94a3b8; font-size: .7rem; }
+.upstream-card .association { margin-top: 0; }
+.upstream-card .association select { flex: 1; min-width: 0; max-width: none; width: 0; }
+.card-footer { padding-top: .8rem; border-top: 1px solid #edf1f6; gap: .4rem; }
+.card-footer :deep(.el-button + .el-button) { margin-left: 0; }
+.card-footer :deep(.el-button) { flex: 1; min-width: 0; padding: .4rem .5rem; font-size: .72rem; }
+.model-loading { padding: 2rem; color: #64748b; text-align: center; }
 .editor { padding: 1.5rem; background: var(--gateway-surface, white); border: 1px solid var(--gateway-border); border-radius: 1rem; }
 .editor label { display: grid; gap: .4rem; margin: .7rem 0; }
 .price-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; }
 .basic-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; }
 .association { display: flex; gap: .4rem; margin-top: .4rem; }
+.association select { min-width: 8rem; max-width: 15rem; height: 2rem; padding: 0 .45rem; color: #475569; background: white; border: 1px solid #dbe3ed; border-radius: .5rem; }
 [role=alert] { color: var(--el-color-danger); }
 </style>

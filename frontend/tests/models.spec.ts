@@ -187,6 +187,19 @@ function useCatalog(
 }
 
 describe('模型管理', () => {
+  it('默认显示列表，支持切换卡片并保存样式偏好', async () => {
+    localStorage.removeItem('gateway.models.view')
+    useCatalog()
+    const wrapper = mount(ModelsView, { attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.get('[aria-label="模型显示方式"] button:first-child').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('.models-grid').classes()).toContain('is-list')
+    await wrapper.get('[aria-label="模型显示方式"] button:last-child').trigger('click')
+    expect(wrapper.get('.models-grid').classes()).toContain('is-card')
+    expect(localStorage.getItem('gateway.models.view')).toBe('card')
+    wrapper.unmount()
+  })
+
   it('模型卡片和表单不再提供别名管理', async () => {
     useCatalog()
     const wrapper = mount(ModelsView, { attachTo: document.body })
@@ -362,7 +375,8 @@ describe('模型管理', () => {
       'false',
     ])
     expect(wrapper.get('[data-test="provider-filter"]').element.tagName).toBe('SELECT')
-    expect(wrapper.get('[data-test="model-card-1"] [data-test="model-fee-panel"]')).toBeTruthy()
+    expect(wrapper.find('[data-test="model-card-1"] [data-test="model-fee-panel"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="compact-price-details-1"]').attributes('aria-expanded')).toBe('false')
     expect(wrapper.get('[data-test="model-card-1"] [data-test="model-route-footer"]')).toBeTruthy()
 
     await statusFilters[2]?.trigger('click')
@@ -556,15 +570,19 @@ describe('模型管理', () => {
     wrapper.unmount()
   })
 
-  it('在模型卡片展示缓存读写价格', async () => {
+  it('紧凑列表默认收起完整费率，展开后展示缓存价格并可再次收起', async () => {
     useCatalog()
     const wrapper = mount(ModelsView, { attachTo: document.body })
     await flushPromises()
 
+    expect(wrapper.text()).not.toContain('缓存读取价格：')
+    await wrapper.get('[data-test="compact-price-details-1"]').trigger('click')
     expect(wrapper.text()).toContain('缓存读取价格：')
     expect(wrapper.text()).toContain('缓存写入价格：')
     expect(wrapper.text()).toContain('¥0.50000000')
     expect(wrapper.text()).toContain('¥2.50000000')
+    await wrapper.get('[data-test="compact-price-details-1"]').trigger('click')
+    expect(wrapper.find('[data-test="model-fee-panel"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -766,7 +784,7 @@ describe('模型管理', () => {
 
     expect(wrapper.find('[data-test="price-comparison-open"]').exists()).toBe(false)
     expect(wrapper.find('[data-test^="compare-model-"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('基础费率')
+    expect(wrapper.text()).toContain('输入 / 百万 Token')
     expect(wrapper.text()).not.toContain('成本比对')
     wrapper.unmount()
   })

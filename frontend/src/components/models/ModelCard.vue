@@ -23,6 +23,7 @@ const props = defineProps<{
   routesLoading?: boolean
   routeExpansion?: { expanded: boolean }
   readonly?: boolean
+  compact?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -275,7 +276,13 @@ async function copyToClipboard(text: string, field: string): Promise<void> {
         </ElTag>
       </div>
 
-      <section class="model-fee-panel" data-test="model-fee-panel" aria-label="模型费率">
+      <div v-if="compact" class="compact-price-summary">
+        <div><span>输入 / 百万 Token</span><strong>{{ formatMoney(model.input_price_per_million) }}</strong></div>
+        <div><span>输出 / 百万 Token</span><strong>{{ formatMoney(model.output_price_per_million) }}</strong></div>
+        <ElButton size="small" text type="primary" :aria-expanded="priceDetailsExpanded" :data-test="`compact-price-details-${model.id}`" @click="priceDetailsExpanded = !priceDetailsExpanded">{{ priceDetailsExpanded ? '收起费率' : hasPriceTiers ? '分段费率' : '详细费率' }}</ElButton>
+        <span v-if="Number(model.price_multiplier ?? 1) !== 1" class="compact-multiplier">{{ model.price_multiplier }}×</span>
+      </div>
+      <section v-if="!compact || priceDetailsExpanded" class="model-fee-panel" data-test="model-fee-panel" aria-label="模型费率">
         <div class="fee-panel-heading">
           <span>基础费率</span>
           <small>每百万 Tokens</small>
@@ -379,11 +386,11 @@ async function copyToClipboard(text: string, field: string): Promise<void> {
           <div class="info-item"><span class="label">缓存写入（12 小时）：</span><span class="value">{{ model.cache_write_12h_price_per_million == null ? `自动（${formatMoney(model.input_price_per_million)} × 2.5）` : formatMoney(model.cache_write_12h_price_per_million) }}</span></div>
         </div>
       </section>
-      <div v-if="readonly !== true && parseFloat(String(model.price_multiplier ?? 1)) !== 1.00" class="model-multiplier">
+      <div v-if="!compact && readonly !== true && parseFloat(String(model.price_multiplier ?? 1)) !== 1.00" class="model-multiplier">
         <span class="label">模型倍率：</span>
         <ElTag type="warning" size="small">{{ parseFloat(String(model.price_multiplier ?? 1)).toFixed(2) }}x</ElTag>
       </div>
-      <div v-if="readonly !== true" class="routes-section" data-test="model-route-footer">
+      <div v-if="readonly !== true" class="routes-section" :class="{ 'is-expanded': routesExpanded }" data-test="model-route-footer">
         <div class="routes-header">
           <button
             class="routes-toggle"
@@ -542,6 +549,11 @@ async function copyToClipboard(text: string, field: string): Promise<void> {
 </template>
 
 <style scoped>
+.compact-price-summary { display: flex; align-items: center; gap: 1.5rem; min-width: 0; }
+.compact-price-summary > div { display: grid; gap: .2rem; min-width: 6.8rem; }
+.compact-price-summary span { color: #64748b; font-size: .7rem; }
+.compact-price-summary strong { color: #172033; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.compact-price-summary .compact-multiplier { padding: .2rem .35rem; color: #92400e; background: #fffbeb; border-radius: 4px; }
 .model-card {
   background: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%);
   border: 1px solid var(--gateway-border);

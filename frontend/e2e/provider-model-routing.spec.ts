@@ -315,7 +315,7 @@ test('console configuration selects, weights, disables and affinity-routes two m
   }
 })
 
-test('creates a public model from a provider model and compares independent public and internal prices', async ({ page }) => {
+test('creates a public model and compares the provider model independently of public pricing', async ({ page }) => {
   const suffix = randomUUID()
   const mock = await startMockUpstreamService({ apiKey: 'public-create-secret', model: 'public-create-native', responseContent: 'created public model reply' })
   try {
@@ -335,15 +335,11 @@ test('creates a public model from a provider model and compares independent publ
     const card = page.locator('[data-test^="model-card-"]').filter({ hasText: publicName })
     await expect(card).toContainText('ollama')
     await expect(card).not.toContainText('7.5')
-    const publicId = await idFromDataTest(card.locator('[data-test^="edit-model-"]'), 'edit-model-')
     await page.locator('a.comparison-link').click()
-    await expect(page.getByRole('heading', { level: 1, name: '模型价格对比' })).toBeVisible()
-    await page.getByRole('checkbox', { name: `选择模型 ${publicName}`, exact: true }).check()
-    const publicRow = page.getByTestId(`comparison-row-${String(publicId)}-base`)
-    await expect(publicRow.locator('[data-price="input"]')).toHaveText('3')
-    const internalRow = page.locator(`[data-test^="comparison-row-${String(publicId)}-internal-"]`)
-    await expect(internalRow).toHaveCount(1)
-    await expect(internalRow).toContainText('积分')
+    await expect(page.getByRole('heading', { level: 1, name: '供应商成本对比' })).toBeVisible()
+    await page.getByTestId('comparison-search').fill('public-create-native')
+    await page.getByTestId(`select-provider-model-${String(configured.modelId)}`).check()
+    const internalRow = page.getByTestId(`comparison-provider-model-${String(configured.modelId)}`)
     await expect(internalRow.locator('[data-price="input"]')).toHaveText('7.5')
   } finally { await mock.close() }
 })
