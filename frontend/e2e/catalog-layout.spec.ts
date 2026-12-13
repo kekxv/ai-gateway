@@ -20,7 +20,13 @@ const internalModels: ProviderModel[] = [
   { id: 82, provider_id: 12, upstream_name: 'deepseek-v4-pro', display_name: 'Pro 企业专线', pricing_unit: 'money', input_price_per_million: '1.55', output_price_per_million: '6.2' },
   { id: 84, provider_id: 12, upstream_name: 'qwen3.7-plus', display_name: 'Qwen 企业专线', pricing_unit: 'points', input_price_per_million: '10', output_price_per_million: '30' },
 ].map(model => ({
-  ...model, model_types: ['text'], pi_context_window: 128000, pi_max_tokens: 8192, pi_reasoning: true,
+  model_types: ['text'], pi_context_window: 128000, pi_max_tokens: 8192, pi_reasoning: true,
+  long_context_input_price_per_million: null,
+  long_context_output_price_per_million: null,
+  long_context_cache_read_price_per_million: null,
+  long_context_cache_write_price_per_million: null,
+  long_context_cache_write_30m_price_per_million: null,
+  long_context_cache_write_12h_price_per_million: null,
   pricing_multiplier: '1',
   cache_read_price_per_million: '0', cache_write_price_per_million: null,
   cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null,
@@ -30,6 +36,7 @@ const internalModels: ProviderModel[] = [
   off_peak_input_price_per_million: null, off_peak_output_price_per_million: null,
   off_peak_cache_read_price_per_million: null, off_peak_cache_write_price_per_million: null,
   off_peak_cache_write_30m_price_per_million: null, off_peak_cache_write_12h_price_per_million: null,
+  ...model,
 } as ProviderModel))
 const publicModels: ModelResponse[] = [
   ['deepseek-v4-flash', 'DeepSeek V4 Flash', 'deepseek', '0.28', '0.42'],
@@ -184,6 +191,9 @@ test('comparison selects supplier models directly and preserves selection across
   await expect(page.getByTestId('comparison-provider-model-74')).toBeVisible()
   await expect(page.locator('[data-test^="comparison-provider-model-"]')).toHaveCount(6)
   expect(publicRequests).toEqual([])
+  await expect(page.locator('.price-chart canvas').first()).toBeVisible()
+  await page.getByTestId('price-chart-type').first().getByText('折线图').click()
+  await page.getByTestId('price-chart-context').first().getByText('长上下文').click()
   await expectContained(page)
   await screenshot(page, 'provider-model-cost-comparison.png')
   await page.setViewportSize({ width: 390, height: 844 })

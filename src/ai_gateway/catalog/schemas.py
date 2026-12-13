@@ -545,6 +545,12 @@ class ProviderModelCreate(BaseModel):
     pi_max_tokens: int | None = Field(default=None, ge=1)
     pi_reasoning: bool | None = None
     pricing_multiplier: PriceMultiplier = Decimal("1.00")
+    long_context_input_price_per_million: Price | None = None
+    long_context_output_price_per_million: Price | None = None
+    long_context_cache_read_price_per_million: Price | None = None
+    long_context_cache_write_price_per_million: Price | None = None
+    long_context_cache_write_30m_price_per_million: Price | None = None
+    long_context_cache_write_12h_price_per_million: Price | None = None
     input_price_per_million: Price | None = None
     output_price_per_million: Price | None = None
     cache_read_price_per_million: Price | None = None
@@ -581,6 +587,12 @@ class ProviderModelUpdate(BaseModel):
     pi_max_tokens: int | None = Field(default=None, ge=1)
     pi_reasoning: bool | None = None
     pricing_multiplier: PriceMultiplier | None = None
+    long_context_input_price_per_million: Price | None = None
+    long_context_output_price_per_million: Price | None = None
+    long_context_cache_read_price_per_million: Price | None = None
+    long_context_cache_write_price_per_million: Price | None = None
+    long_context_cache_write_30m_price_per_million: Price | None = None
+    long_context_cache_write_12h_price_per_million: Price | None = None
     input_price_per_million: Price | None = None
     output_price_per_million: Price | None = None
     cache_read_price_per_million: Price | None = None

@@ -11,6 +11,12 @@ const internalModel: ProviderModel = {
   id: 71, provider_id: 11, upstream_name: 'native-chat', display_name: '内部聊天模型',
   pricing_unit: 'points', model_types: ['text', 'image', 'audio'], pi_context_window: 128000,
   pi_max_tokens: 16000, pi_reasoning: true,
+  long_context_input_price_per_million: null,
+  long_context_output_price_per_million: null,
+  long_context_cache_read_price_per_million: null,
+  long_context_cache_write_price_per_million: null,
+  long_context_cache_write_30m_price_per_million: null,
+  long_context_cache_write_12h_price_per_million: null,
   pricing_multiplier: '1',
   input_price_per_million: '1.12345678', output_price_per_million: '2',
   cache_read_price_per_million: null, cache_write_price_per_million: null,
@@ -26,7 +32,7 @@ const server = setupServer()
 beforeAll(() => { server.listen({ onUnhandledRequest: 'error' }) })
 beforeEach(() => {
   server.use(
-    http.get('/admin/providers/:id', ({ params }) => HttpResponse.json({ id: Number(params.id), name: `供应商 ${String(params.id)}` })),
+    http.get('/admin/providers/:id', ({ params }) => HttpResponse.json({ id: Number(params.id), name: `供应商 ${String(params.id)}`, cost_multiplier: 1 })),
     http.get('/admin/providers/11/models', () => HttpResponse.json([internalModel])),
     http.get('/admin/models', () => HttpResponse.json([{ id: 4, display_name: '对外聊天', canonical_name: 'public-chat', input_price_per_million: '20' }])),
     http.get('/admin/model-routes', () => HttpResponse.json([])),
@@ -136,11 +142,16 @@ describe('供应商模型内部配置', () => {
     await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
     await wrapper.get('[data-test="provider-price-variant"]').setValue('fast-long')
     await wrapper.get('[data-test="apply-provider-price-preset"]').trigger('click')
-    expect(document.querySelector<HTMLInputElement>('[data-test="internal-input_price_per_million"]')?.value).toBe('32')
-    expect(document.querySelector<HTMLInputElement>('[data-test="internal-output_price_per_million"]')?.value).toBe('120')
-    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_read_price_per_million"]')?.value).toBe('1.6')
-    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_write_30m_price_per_million"]')?.value).toBe('40')
-    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_write_12h_price_per_million"]')?.value).toBe('80')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-input_price_per_million"]')?.value).toBe('16')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-output_price_per_million"]')?.value).toBe('80')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_read_price_per_million"]')?.value).toBe('0.8')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_write_30m_price_per_million"]')?.value).toBe('20')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_write_12h_price_per_million"]')?.value).toBe('40')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-long_context_input_price_per_million"]')?.value).toBe('32')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-long_context_output_price_per_million"]')?.value).toBe('120')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-long_context_cache_read_price_per_million"]')?.value).toBe('1.6')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-long_context_cache_write_30m_price_per_million"]')?.value).toBe('40')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-long_context_cache_write_12h_price_per_million"]')?.value).toBe('80')
     wrapper.unmount()
   })
 
@@ -159,13 +170,59 @@ describe('供应商模型内部配置', () => {
     setDialogInput('[data-test="internal-off-peak-input_price_per_million"]', '2')
     setDialogInput('[data-test="provider-model-pricing-multiplier"]', '1.5')
     await wrapper.get('[data-test="internal-pricing-unit"]').setValue('money')
+    await wrapper.get('[data-test="provider-model-reasoning"]').get('[value="false"]').trigger('click')
     document.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     await flushPromises()
-    expect(body).toMatchObject({ input_price_per_million: '3.00000001', peak_input_price_per_million: '4', off_peak_input_price_per_million: '2', pricing_multiplier: '1.5', pricing_unit: 'money', pi_context_window: 128000, model_types: ['text', 'image', 'audio', 'video'] })
+    expect(body).toMatchObject({ input_price_per_million: '3.00000001', peak_input_price_per_million: '4', off_peak_input_price_per_million: '2', long_context_input_price_per_million: null, pricing_multiplier: '1.5', pricing_unit: 'money', pi_reasoning: false, pi_context_window: 128000, model_types: ['text', 'image', 'audio', 'video'] })
     expect(body).not.toHaveProperty('upstream_name')
     expect(body).not.toHaveProperty('provider_id')
     expect(body).not.toHaveProperty('id')
     expect(wrapper.findAllComponents(ElDialog).find(dialog => dialog.props('title') === '配置供应商模型')?.props('modelValue')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('列表快捷匹配短长上下文价格并单独快捷更新推理能力', async () => {
+    let saved: Record<string, unknown> | undefined
+    server.use(
+      http.get('/admin/providers/:id', ({ params }) => HttpResponse.json({ id: Number(params.id), name: '供应商 11', cost_multiplier: '1.7' })),
+      http.get('/admin/providers/11/models', () => HttpResponse.json([{ ...internalModel, upstream_name: 'gpt-6.3-astra' }])),
+      http.patch('/admin/provider-models/71', async ({ request }) => {
+        saved = await request.json() as Record<string, unknown>
+        return HttpResponse.json({ ...internalModel, upstream_name: 'gpt-6.3-astra', ...saved })
+      }),
+    )
+    const wrapper = await open()
+    await wrapper.get('[data-test="quick-match-provider-price-71"]').trigger('click')
+    await flushPromises()
+    expect(saved).toMatchObject({
+      input_price_per_million: '8', output_price_per_million: '40',
+      long_context_input_price_per_million: '16', long_context_output_price_per_million: '60',
+      pricing_unit: 'money',
+    })
+    expect(wrapper.get('[data-test="provider-model-row-71"]').text()).toContain('1.7×')
+    saved = undefined
+    await wrapper.get('[data-test="toggle-provider-reasoning-71"]').trigger('click')
+    await flushPromises()
+    expect(saved).toEqual({ pi_reasoning: false })
+    wrapper.unmount()
+  })
+
+  it('快捷匹配 DeepSeek 时保留不同的高峰与低峰费率', async () => {
+    server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([{ ...internalModel, upstream_name: 'deepseek-v4-flash' }])))
+    let saved: Record<string, unknown> | undefined
+    server.use(http.patch('/admin/provider-models/71', async ({ request }) => {
+      saved = await request.json() as Record<string, unknown>
+      return HttpResponse.json({ ...internalModel, ...saved })
+    }))
+    const wrapper = await open()
+    await wrapper.get('[data-test="quick-match-provider-price-71"]').trigger('click')
+    await flushPromises()
+    expect(saved).toMatchObject({
+      input_price_per_million: '0.15', peak_input_price_per_million: '0.3',
+      off_peak_input_price_per_million: '0.15', cache_read_price_per_million: '0.003',
+      peak_cache_read_price_per_million: '0.006', off_peak_cache_read_price_per_million: '0.003',
+      long_context_input_price_per_million: null,
+    })
     wrapper.unmount()
   })
 

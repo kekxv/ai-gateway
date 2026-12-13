@@ -464,6 +464,12 @@ export interface ProviderModel {
   pi_max_tokens: number | null
   pi_reasoning: boolean | null
   pricing_multiplier: string | number
+  long_context_input_price_per_million: string | null
+  long_context_output_price_per_million: string | null
+  long_context_cache_read_price_per_million: string | null
+  long_context_cache_write_price_per_million: string | null
+  long_context_cache_write_30m_price_per_million: string | null
+  long_context_cache_write_12h_price_per_million: string | null
   input_price_per_million: string | null
   output_price_per_million: string | null
   cache_read_price_per_million: string | null

@@ -1,6 +1,9 @@
 import type { ProviderModelCreate } from '@/api/types'
 
 type PriceFields = Pick<ProviderModelCreate,
+  | 'long_context_input_price_per_million' | 'long_context_output_price_per_million'
+  | 'long_context_cache_read_price_per_million' | 'long_context_cache_write_price_per_million'
+  | 'long_context_cache_write_30m_price_per_million' | 'long_context_cache_write_12h_price_per_million'
   | 'input_price_per_million' | 'output_price_per_million'
   | 'cache_read_price_per_million' | 'cache_write_price_per_million'
   | 'cache_write_30m_price_per_million' | 'cache_write_12h_price_per_million'
@@ -30,6 +33,9 @@ export interface ProviderModelPriceVariant {
 
 function rate(input: string, output: string, cacheRead: string | null = null): PriceFields {
   return {
+    long_context_input_price_per_million: null, long_context_output_price_per_million: null,
+    long_context_cache_read_price_per_million: null, long_context_cache_write_price_per_million: null,
+    long_context_cache_write_30m_price_per_million: null, long_context_cache_write_12h_price_per_million: null,
     input_price_per_million: input, output_price_per_million: output,
     cache_read_price_per_million: cacheRead, cache_write_price_per_million: null,
     cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null,
@@ -75,7 +81,16 @@ function openAiPreset(
 ): ProviderModelPricePreset {
   const standard = variants.find(variant => variant.id === 'standard-short') ?? variants[0]
   if (!standard) throw new Error(`OpenAI preset ${id} has no pricing variants`)
-  return preset(id, 'OpenAI', model, aliases, standard.prices, openai, note, variants)
+  const long = variants.find(variant => variant.id === 'standard-long')
+  const values = { ...standard.prices }
+  if (long) {
+    for (const key of [
+      'input_price_per_million', 'output_price_per_million', 'cache_read_price_per_million',
+      'cache_write_price_per_million', 'cache_write_30m_price_per_million',
+      'cache_write_12h_price_per_million',
+    ] as const) values[`long_context_${key}`] = long.prices[key]
+  }
+  return preset(id, 'OpenAI', model, aliases, values, openai, note, variants)
 }
 
 const openai = 'https://developers.openai.com/api/docs/pricing.md'

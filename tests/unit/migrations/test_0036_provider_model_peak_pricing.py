@@ -49,3 +49,23 @@ def test_migration_adds_peak_off_peak_prices_and_multiplier(monkeypatch) -> None
 
     migration.downgrade()
     assert {name for _, name in recorder.dropped_columns} == names
+
+
+def test_long_context_pricing_migration_adds_and_removes_six_rate_fields(monkeypatch) -> None:
+    path = Path("migrations/versions/0037_provider_model_long_context_pricing.py")
+    spec = spec_from_file_location("migration_0037", path)
+    assert spec is not None and spec.loader is not None
+    migration = module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    recorder = OperationRecorder()
+    monkeypatch.setattr(migration, "op", recorder)
+
+    migration.upgrade()
+
+    assert migration.down_revision == "0036"
+    names = {column.name for table, column in recorder.added_columns if table == "provider_models"}
+    assert names == {f"long_context_{field}" for field in migration._PRICE_FIELDS}
+    assert len(names) == 6
+
+    migration.downgrade()
+    assert {name for _, name in recorder.dropped_columns} == names

@@ -1,14 +1,23 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { BarChart, LineChart } from 'echarts/charts'
+import { AriaComponent, GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+import { use } from 'echarts/core'
+import { CanvasRenderer } from 'echarts/renderers'
+import type { EChartsOption } from 'echarts'
 import { Close, Refresh, Search } from '@element-plus/icons-vue'
-import { ElButton, ElEmpty, ElIcon, ElInput } from 'element-plus'
+import { ElButton, ElEmpty, ElIcon, ElInput, ElRadioButton, ElRadioGroup } from 'element-plus'
 import 'element-plus/theme-chalk/el-button.css'
 import 'element-plus/theme-chalk/el-empty.css'
 import 'element-plus/theme-chalk/el-input.css'
+import 'element-plus/theme-chalk/el-radio.css'
+import VChart from 'vue-echarts'
 import { listProviderModels, listProviders } from '@/api/providers'
 import type { ProviderModel, ProviderResponse } from '@/api/types'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { multiplyDecimals } from '@/utils/decimal'
+
+use([AriaComponent, BarChart, CanvasRenderer, GridComponent, LegendComponent, LineChart, TooltipComponent])
 
 const metrics = [
   ['input', 'input_price_per_million', '输入'],
@@ -22,6 +31,7 @@ const periodMetrics = [
   ...metrics.map(([key, field, label]) => ({ key, field, label, period: 'standard', title: '标准' })),
   ...metrics.map(([key, field, label]) => ({ key: `peak-${key}`, field: `peak_${field}` as const, label, period: 'peak', title: '高峰' })),
   ...metrics.map(([key, field, label]) => ({ key: `off-peak-${key}`, field: `off_peak_${field}` as const, label, period: 'off_peak', title: '低峰' })),
+  ...metrics.map(([key, field, label]) => ({ key: `long-${key}`, field: `long_context_${field}` as const, label, period: 'long', title: '长上下文' })),
 ]
 const providers = ref<ProviderResponse[]>([])
 const providerModels = ref<ProviderModel[]>([])
@@ -30,6 +40,9 @@ const search = ref('')
 const providerFilter = ref('all')
 const unitFilter = ref('all')
 const pricingFilter = ref('all')
+const chartType = ref<'bar' | 'line'>('bar')
+const chartContext = ref<'short' | 'long'>('short')
+const chartPeriod = ref<'standard' | 'peak' | 'off_peak'>('standard')
 const loading = ref(true)
 const error = ref('')
 let controller: AbortController | undefined
@@ -47,9 +60,15 @@ function unitLabel(unit: ProviderModel['pricing_unit']): string { return unit ==
 function normalize(value: string): string {
   return multiplyDecimals(value).replace(/0+$/, '').replace(/\.$/, '') || '0'
 }
+function effectiveMultiplier(model: ProviderModel): string {
+  const providerMultiplier = providerById.value.get(model.provider_id)?.cost_multiplier ?? 1
+  return normalize(multiplyDecimals(String(providerMultiplier), String(model.pricing_multiplier)))
+}
 function effectivePrice(model: ProviderModel, field: keyof ProviderModel): string | null {
   const value = model[field]
-  return typeof value === 'string' ? multiplyDecimals(value, String(model.pricing_multiplier)) : null
+  if (typeof value !== 'string') return null
+  const providerMultiplier = providerById.value.get(model.provider_id)?.cost_multiplier ?? 1
+  return multiplyDecimals(value, String(providerMultiplier), String(model.pricing_multiplier))
 }
 function price(model: ProviderModel, field: keyof ProviderModel): string {
   const value = effectivePrice(model, field)
@@ -95,8 +114,35 @@ const costGroups = computed(() => (['money', 'points'] as const).flatMap(unit =>
     peakOutput: effectiveRange(models, 'peak_output_price_per_million'),
     offPeakInput: effectiveRange(models, 'off_peak_input_price_per_million'),
     offPeakOutput: effectiveRange(models, 'off_peak_output_price_per_million'),
+    longInput: effectiveRange(models, 'long_context_input_price_per_million'),
+    longOutput: effectiveRange(models, 'long_context_output_price_per_million'),
   }]
 }))
+function chartPriceField(baseField: string): keyof ProviderModel {
+  if (chartContext.value === 'long') return `long_context_${baseField}` as keyof ProviderModel
+  if (chartPeriod.value === 'peak') return `peak_${baseField}` as keyof ProviderModel
+  if (chartPeriod.value === 'off_peak') return `off_peak_${baseField}` as keyof ProviderModel
+  return baseField as keyof ProviderModel
+}
+function chartOption(models: ProviderModel[]): EChartsOption {
+  const compared = models.map(model => ({
+    label: `${model.upstream_name} · ${providerName(model)}`,
+    input: effectivePrice(model, chartPriceField('input_price_per_million')),
+    output: effectivePrice(model, chartPriceField('output_price_per_million')),
+  }))
+  return {
+    aria: { enabled: true, decal: { show: true } },
+    grid: { left: 52, right: 20, top: 40, bottom: 64 },
+    legend: { top: 2 },
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: compared.map(item => item.label), axisLabel: { rotate: 25, hideOverlap: true } },
+    yAxis: { type: 'value', name: models[0]?.pricing_unit === 'points' ? '积分 / 百万 Token' : '价格 / 百万 Token', min: 0 },
+    series: [
+      { name: '输入', type: chartType.value, data: compared.map(item => item.input == null ? null : Number(item.input)), smooth: chartType.value === 'line' },
+      { name: '输出', type: chartType.value, data: compared.map(item => item.output == null ? null : Number(item.output)), smooth: chartType.value === 'line' },
+    ],
+  }
+}
 function toggleModel(id: number): void {
   selectedIds.value = selectedIds.value.includes(id) ? selectedIds.value.filter(item => item !== id) : [...selectedIds.value, id]
 }
@@ -166,27 +212,37 @@ onBeforeUnmount(() => { generation += 1; controller?.abort() })
         </div>
         <div v-if="selectedModels.length" class="comparison-summary" data-test="comparison-summary">
           <div class="summary-count"><strong>{{ selectedModels.length }}</strong><span>个供应商模型 · {{ comparedProviderCount }} 家供应商</span></div>
-          <div v-for="group in costGroups" :key="group.unit" class="summary-range"><span class="unit-chip" :class="{ points: group.unit === 'points' }">{{ group.label }}</span><span>标准 <b>{{ group.input }} / {{ group.output }}</b></span><span>高峰 <b>{{ group.peakInput }} / {{ group.peakOutput }}</b></span><span>低峰 <b>{{ group.offPeakInput }} / {{ group.offPeakOutput }}</b></span></div>
+          <div v-for="group in costGroups" :key="group.unit" class="summary-range"><span class="unit-chip" :class="{ points: group.unit === 'points' }">{{ group.label }}</span><span>短上下文 <b>{{ group.input }} / {{ group.output }}</b></span><span>长上下文 <b>{{ group.longInput }} / {{ group.longOutput }}</b></span><span>高峰 <b>{{ group.peakInput }} / {{ group.peakOutput }}</b></span><span>低峰 <b>{{ group.offPeakInput }} / {{ group.offPeakOutput }}</b></span></div>
         </div>
         <div v-for="group in costGroups" :key="group.unit" class="cost-group">
           <div class="table-heading"><h3>{{ group.label }}价格</h3><span>{{ group.models.length }} 个模型 · 每百万 Token</span></div>
+          <div class="chart-controls" :aria-label="`${group.label}图表设置`">
+            <ElRadioGroup v-model="chartType" size="small" aria-label="价格图表类型" data-test="price-chart-type"><ElRadioButton value="bar">柱状图</ElRadioButton><ElRadioButton value="line">折线图</ElRadioButton></ElRadioGroup>
+            <ElRadioGroup v-model="chartContext" size="small" aria-label="上下文价格档位" data-test="price-chart-context"><ElRadioButton value="short">短上下文</ElRadioButton><ElRadioButton value="long">长上下文</ElRadioButton></ElRadioGroup>
+            <ElRadioGroup v-if="chartContext === 'short'" v-model="chartPeriod" size="small" aria-label="价格时段" data-test="price-chart-period"><ElRadioButton value="standard">标准</ElRadioButton><ElRadioButton value="peak">高峰</ElRadioButton><ElRadioButton value="off_peak">低峰</ElRadioButton></ElRadioGroup>
+          </div>
+          <VChart class="price-chart" :option="chartOption(group.models)" autoresize aria-label="供应商模型价格图表" />
           <div class="table-wrap" tabindex="0" :aria-label="`${group.label}价格比较表，可横向滚动`">
             <table :aria-label="`供应商模型${group.label}价格比较`">
               <thead><tr><th scope="col">上游模型 / 供应商 · 倍率</th><th v-for="column in periodMetrics" :key="column.key" :data-period="column.period" scope="col">{{ column.title }} {{ column.label }}</th></tr></thead>
-              <tbody><tr v-for="model in group.models" :key="model.id" :data-test="`comparison-provider-model-${model.id}`"><th scope="row"><strong>{{ model.upstream_name }}</strong><span>{{ providerName(model) }}<small>{{ model.pricing_multiplier ?? 1 }}×</small><small v-if="!providerById.get(model.provider_id)?.enabled" class="disabled-badge">已停用</small></span></th><td v-for="column in periodMetrics" :key="column.key" :data-price="column.key" :class="{ missing: effectivePrice(model, column.field) == null }">{{ price(model, column.field) }}</td></tr></tbody>
+              <tbody><tr v-for="model in group.models" :key="model.id" :data-test="`comparison-provider-model-${model.id}`"><th scope="row"><strong>{{ model.upstream_name }}</strong><span>{{ providerName(model) }}<small>{{ providerById.get(model.provider_id)?.cost_multiplier ?? 1 }} × {{ model.pricing_multiplier ?? 1 }} = {{ effectiveMultiplier(model) }}×</small><small v-if="!providerById.get(model.provider_id)?.enabled" class="disabled-badge">已停用</small></span></th><td v-for="column in periodMetrics" :key="column.key" :data-price="column.key" :class="{ missing: effectivePrice(model, column.field) == null }">{{ price(model, column.field) }}</td></tr></tbody>
             </table>
           </div>
         </div>
         <ElEmpty v-if="!loading && !selectedModels.length" description="选择供应商模型开始对比" />
-        <p v-if="selectedModels.length" class="comparison-note">有效价格 = 原始费率 × 供应商模型倍率；0 表示免费，“未配置”表示暂无报价。峰/低峰时段以对应上游约定为准。</p>
+        <p v-if="selectedModels.length" class="comparison-note">有效价格 = 原始费率 × 供应商倍率 × 供应商模型倍率；0 表示免费，“未配置”表示暂无报价。长上下文费率按供应商阈值使用，峰/低峰时段以对应上游约定为准。</p>
       </section>
     </div>
   </div>
 </template>
 
 <style scoped>
-.comparison-page { display: grid; gap: 1.1rem; }
+.comparison-page { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; gap: 1.1rem; }
 .comparison-workspace { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 1.1rem; align-items: start; }
+.comparison-workspace, .cost-group { min-width: 0; max-width: 100%; }
+.comparison { grid-template-columns: minmax(0, 1fr); }
+.chart-controls { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: .7rem; }
+.price-chart { width: 100%; min-width: 0; height: 300px; }
 .selector, .comparison { display: grid; gap: 1rem; min-width: 0; padding: 1.1rem; border: 1px solid #e2e8f0; border-radius: 1rem; background: white; box-shadow: 0 4px 20px #0f172a05; }
 .selector { gap: .8rem; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
@@ -225,7 +281,7 @@ h2 { margin: 0; color: #172033; font-size: 1rem; letter-spacing: -.02em; }
 .table-heading { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin: .15rem 0 .6rem; }
 .table-heading h3 { margin: 0; color: #334155; font-size: .8rem; }
 .table-heading > span { color: #64748b; font-size: .7rem; }
-.table-wrap { overflow: auto; max-height: 560px; border: 1px solid #e7edf5; border-radius: .7rem; }
+.table-wrap { min-width: 0; max-width: 100%; overflow: auto; max-height: 560px; border: 1px solid #e7edf5; border-radius: .7rem; }
 table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .75rem; }
 th, td { padding: .75rem .7rem; text-align: left; border-bottom: 1px solid #edf1f6; white-space: nowrap; }
 thead th { position: sticky; top: 0; color: #64748b; font-size: .68rem; font-weight: 600; background: #f8fafc; }
@@ -233,7 +289,7 @@ tbody tr:hover { background: #f8fbff; }
 tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
 tbody th { min-width: 180px; max-width: 245px; white-space: normal; overflow-wrap: anywhere; }
 tbody th > strong { display: block; color: #172033; font-size: .78rem; }
-tbody th > span { display: flex; gap: .4rem; align-items: center; margin-top: .35rem; color: #64748b; font-size: .7rem; font-weight: 400; }
+tbody th > span { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-top: .35rem; color: #64748b; font-size: .7rem; font-weight: 400; }
 td { color: #172033; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
 td.missing { color: #94a3b8; font-family: inherit; font-size: .7rem; }
 .disabled-badge { padding: .1rem .3rem; color: #92400e; font-size: .62rem; background: #fffbeb; border-radius: 4px; }

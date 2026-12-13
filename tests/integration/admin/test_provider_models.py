@@ -101,6 +101,36 @@ async def test_provider_model_peak_off_peak_prices_and_multiplier_are_saved(
     assert Decimal(updated.json()["off_peak_output_price_per_million"]) == Decimal("0.50")
 
 
+async def test_provider_model_short_and_long_context_prices_are_saved(
+    admin_client: AsyncClient,
+) -> None:
+    pid = await provider(admin_client, "context-provider")
+    created = await admin_client.post(
+        f"/admin/providers/{pid}/models",
+        json={
+            "upstream_name": "gpt-6.3-astra",
+            "input_price_per_million": "8",
+            "output_price_per_million": "40",
+            "long_context_input_price_per_million": "16",
+            "long_context_output_price_per_million": "60",
+            "long_context_cache_read_price_per_million": "0.8",
+            "long_context_cache_write_30m_price_per_million": "20",
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert Decimal(created.json()["input_price_per_million"]) == Decimal("8")
+    assert Decimal(created.json()["long_context_input_price_per_million"]) == Decimal("16")
+    assert Decimal(created.json()["long_context_cache_write_30m_price_per_million"]) == 20
+
+    updated = await admin_client.patch(
+        f"/admin/provider-models/{created.json()['id']}",
+        json={"long_context_input_price_per_million": "18"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert Decimal(updated.json()["long_context_input_price_per_million"]) == Decimal("18")
+    assert Decimal(updated.json()["input_price_per_million"]) == Decimal("8")
+
+
 @pytest.mark.parametrize(
     "payload",
     [

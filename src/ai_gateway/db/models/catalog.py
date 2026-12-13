@@ -168,6 +168,24 @@ class ProviderModel(Base):
         server_default=text("1.00"),
         nullable=False,
     )
+    long_context_input_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_output_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_cache_read_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_cache_write_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_cache_write_30m_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_cache_write_12h_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
     input_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
     output_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
     cache_read_price_per_million: Mapped[Decimal | None] = mapped_column(

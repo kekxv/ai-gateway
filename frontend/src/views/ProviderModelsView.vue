@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
-import { ElButton, ElDialog, ElEmpty, ElIcon, ElInput, ElInputNumber, ElMessage, ElTag } from 'element-plus'
+import { ElButton, ElDialog, ElEmpty, ElIcon, ElInput, ElInputNumber, ElMessage, ElRadioButton, ElRadioGroup, ElTag } from 'element-plus'
 import { Plus, Search, Setting } from '@element-plus/icons-vue'
 import 'element-plus/theme-chalk/el-button.css'
 import 'element-plus/theme-chalk/el-dialog.css'
 import 'element-plus/theme-chalk/el-input.css'
 import 'element-plus/theme-chalk/el-input-number.css'
+import 'element-plus/theme-chalk/el-radio.css'
 import 'element-plus/theme-chalk/el-tag.css'
 import 'element-plus/theme-chalk/el-empty.css'
 import { createProviderModel, createPublicModelForProviderModel, getProvider, listProviderModels, updateProviderModel } from '@/api/providers'
@@ -21,6 +22,7 @@ import { PROVIDER_MODEL_PRICE_PRESETS, PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT, t
 const route = useRoute()
 const providerId = computed(() => Number(route.params.providerId))
 const name = ref('供应商')
+const supplierMultiplier = ref('1')
 const models = ref<ProviderModel[]>([])
 const publicModels = ref<import('@/api/types').ModelResponse[]>([])
 const routes = ref<import('@/api/types').ModelRouteResponse[]>([])
@@ -33,6 +35,8 @@ const publicDraft = ref({ canonical_name: '', display_name: '', input_price_per_
 const loading = ref(true)
 const error = ref('')
 const saving = ref(false)
+const quickPricing = ref<number | null>(null)
+const reasoningUpdating = ref<number | null>(null)
 const editing = ref<ProviderModel | null>(null)
 const formOpen = ref(false)
 const search = ref('')
@@ -71,8 +75,15 @@ const periodPriceFields = [
   ['cache_write_30m_price_per_million', '缓存写入（30 分钟）'],
   ['cache_write_12h_price_per_million', '缓存写入（12 小时）'],
 ] as const
+const longContextPriceFields = [
+  ['long_context_input_price_per_million', '输入'], ['long_context_output_price_per_million', '输出'],
+  ['long_context_cache_read_price_per_million', '缓存读取'], ['long_context_cache_write_price_per_million', '缓存写入'],
+  ['long_context_cache_write_30m_price_per_million', '缓存写入（30 分钟）'],
+  ['long_context_cache_write_12h_price_per_million', '缓存写入（12 小时）'],
+] as const
 const allPriceFieldKeys = [
   ...periodPriceFields.map(([key]) => key),
+  ...longContextPriceFields.map(([key]) => key),
   ...periodPriceFields.map(([key]) => `peak_${key}` as const),
   ...periodPriceFields.map(([key]) => `off_peak_${key}` as const),
 ]
@@ -97,30 +108,101 @@ function findPricePreset(value: string): ProviderModelPricePreset | undefined {
     .filter(({ alias }) => modelName === alias || modelName.startsWith(`${alias}-`))
     .sort((left, right) => right.alias.length - left.alias.length)[0]?.item
 }
-function applyPricePreset(item: ProviderModelPricePreset, variantId = selectedPriceVariantId.value): void {
+function presetPrices(item: ProviderModelPricePreset, variantId: string): Partial<ProviderModelCreate> {
   const variant = item.variants?.find(value => value.id === variantId)
-  const values = variant?.prices ?? item
-  for (const key of allPriceFieldKeys) draft.value[key] = values[key]
+  const modeId = variant?.id.replace(/-(?:short|long)$/, '')
+  const shortVariant = modeId
+    ? item.variants?.find(value => value.id === `${modeId}-short`)
+    : variant
+  const longVariant = modeId
+    ? item.variants?.find(value => value.id === `${modeId}-long`)
+    : undefined
+  const shortValues = shortVariant?.prices ?? variant?.prices ?? item
+  const longValues = longVariant?.prices
+  const prices = Object.fromEntries(allPriceFieldKeys.map(key => [key, null])) as Partial<ProviderModelCreate>
+  for (const [key] of periodPriceFields) prices[key] = shortValues[key]
+  for (const [key] of longContextPriceFields) {
+    const shortKey = key.replace('long_context_', '') as typeof periodPriceFields[number][0]
+    prices[key] = variant ? longValues?.[shortKey] ?? null : item[key]
+  }
+  for (const [key] of periodPriceFields) {
+    prices[`peak_${key}`] = shortValues[`peak_${key}`]
+    prices[`off_peak_${key}`] = shortValues[`off_peak_${key}`]
+  }
+  return prices
+}
+function applyPricePreset(item: ProviderModelPricePreset, variantId: string): void {
+  Object.assign(draft.value, presetPrices(item, variantId))
   draft.value.pricing_unit = 'money'
   selectedPresetId.value = item.id
-  selectedPriceVariantId.value = variant?.id ?? ''
+  selectedPriceVariantId.value = variantId
 }
 function applyMatchingPreset(): void {
   const matched = matchingPreset.value
   if (!matched) return
-  const standard = matched.variants?.find(variant => variant.id === 'standard-short' || variant.id === 'standard')
+  const standard = matched.variants?.find(variant => variant.id === 'standard-short')
+    ?? matched.variants?.find(variant => variant.id === 'standard')
     ?? matched.variants?.[0]
-  applyPricePreset(matched, standard?.id)
+  applyPricePreset(matched, standard?.id ?? '')
 }
 function applySelectedPreset(): void {
-  if (selectedPreset.value) applyPricePreset(selectedPreset.value)
+  if (selectedPreset.value) applyPricePreset(selectedPreset.value, selectedPriceVariantId.value)
+}
+function effectiveMultiplier(modelMultiplier: string | number): string {
+  return multiplyDecimals(supplierMultiplier.value, String(modelMultiplier)).replace(/0+$/, '').replace(/\.$/, '') || '0'
 }
 function effectivePrice(value: string | null, multiplier: string | number): string {
-  return value == null ? '未配置' : multiplyDecimals(value, String(multiplier)).replace(/0+$/, '').replace(/\.$/, '') || '0'
+  return value == null ? '未配置' : multiplyDecimals(value, supplierMultiplier.value, String(multiplier)).replace(/0+$/, '').replace(/\.$/, '') || '0'
+}
+async function quickMatchPrice(model: ProviderModel): Promise<void> {
+  const matched = findPricePreset(model.upstream_name)
+  if (!matched || quickPricing.value !== null || reasoningUpdating.value !== null || saving.value) return
+  const standard = matched.variants?.find(variant => variant.id === 'standard-short')
+    ?? matched.variants?.find(variant => variant.id === 'standard')
+    ?? matched.variants?.[0]
+  const prices = presetPrices(matched, standard?.id ?? '')
+  prices.pricing_unit = 'money'
+  quickPricing.value = model.id
+  error.value = ''
+  const requestGeneration = generation
+  const requestProviderId = providerId.value
+  try {
+    const updated = await updateProviderModel(model.id, prices)
+    if (requestGeneration !== generation || requestProviderId !== providerId.value) return
+    models.value = models.value.map(item => item.id === model.id ? updated : item)
+    selectedPresetId.value = matched.id
+    ElMessage.success(`${matched.model} 短/长上下文费率已匹配`)
+  } catch (e) {
+    if (requestGeneration !== generation || requestProviderId !== providerId.value) return
+    error.value = e instanceof Error ? e.message : '快速匹配价格失败'
+  } finally {
+    if (requestGeneration === generation) quickPricing.value = null
+  }
+}
+async function toggleReasoning(model: ProviderModel): Promise<void> {
+  if (reasoningUpdating.value !== null || quickPricing.value !== null || saving.value) return
+  reasoningUpdating.value = model.id
+  error.value = ''
+  const requestGeneration = generation
+  const requestProviderId = providerId.value
+  try {
+    const updated = await updateProviderModel(model.id, { pi_reasoning: model.pi_reasoning !== true })
+    if (requestGeneration !== generation || requestProviderId !== providerId.value) return
+    models.value = models.value.map(item => item.id === model.id ? updated : item)
+    ElMessage.success(updated.pi_reasoning ? '已开启推理能力' : '已关闭推理能力')
+  } catch (e) {
+    if (requestGeneration !== generation || requestProviderId !== providerId.value) return
+    error.value = e instanceof Error ? e.message : '更新推理能力失败'
+  } finally {
+    if (requestGeneration === generation) reasoningUpdating.value = null
+  }
 }
 function empty(): ProviderModelCreate {
   return { upstream_name: '', display_name: null, pricing_unit: 'money', model_types: null,
     pi_context_window: null, pi_max_tokens: null, pi_reasoning: null, pricing_multiplier: '1',
+    long_context_input_price_per_million: null, long_context_output_price_per_million: null,
+    long_context_cache_read_price_per_million: null, long_context_cache_write_price_per_million: null,
+    long_context_cache_write_30m_price_per_million: null, long_context_cache_write_12h_price_per_million: null,
     input_price_per_million: null, output_price_per_million: null,
     cache_read_price_per_million: null, cache_write_price_per_million: null,
     cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null,
@@ -138,10 +220,14 @@ function normalizeInternalPrice(value: string): string | null {
   return trimmed
 }
 const draft = ref<ProviderModelCreate>(empty())
+const reasoningSelection = computed({
+  get: () => draft.value.pi_reasoning == null ? 'unset' : String(draft.value.pi_reasoning),
+  set: (value: string) => { draft.value.pi_reasoning = value === 'unset' ? null : value === 'true' },
+})
 const filtered = computed(() => models.value.filter(m =>
   [m.upstream_name, m.display_name ?? ''].some(v => v.toLowerCase().includes(search.value.toLowerCase()))))
 async function load(): Promise<void> {
-  if (saving.value) return
+  if (saving.value || quickPricing.value !== null || reasoningUpdating.value !== null) return
   controller.abort()
   controller = new AbortController()
   const current = controller
@@ -157,6 +243,7 @@ async function load(): Promise<void> {
     ])
     if (current.signal.aborted || requestGeneration !== generation) return
     name.value = provider.name
+    supplierMultiplier.value = String(provider.cost_multiplier)
     models.value = rows
     selectedPublicModels.value = Object.fromEntries(rows.map(model => [model.id, selectedPublicModels.value[model.id] ?? null]))
     publicModels.value = publicRows
@@ -173,7 +260,7 @@ function edit(model: ProviderModel | null): void {
   error.value = ''
 }
 async function save(): Promise<void> {
-  if (saving.value) return
+  if (saving.value || quickPricing.value !== null || reasoningUpdating.value !== null) return
   error.value = ''
   const payload: ProviderModelCreate = Object.fromEntries(
     Object.keys(empty()).map(key => [key, draft.value[key as keyof ProviderModelCreate]]),
@@ -261,6 +348,8 @@ async function associate(id: number): Promise<void> {
   finally { associating.value = null }
 }
 watch(providerId, () => {
+  quickPricing.value = null
+  reasoningUpdating.value = null
   publicGeneration += 1
   publicController?.abort()
   publicCreating.value = null
@@ -296,11 +385,13 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
           <td><ElTag size="small" :type="row.pricing_unit === 'points' ? 'warning' : 'info'">{{ row.pricing_unit === 'points' ? '积分' : '价格' }}</ElTag></td>
           <td class="numeric">{{ effectivePrice(row.input_price_per_million, row.pricing_multiplier) }}</td><td class="numeric">{{ effectivePrice(row.output_price_per_million, row.pricing_multiplier) }}</td>
           <td><div :data-test="`linked-public-models-${row.id}`" class="linked-list">{{ linkedModels(row.id).join('、') || '未关联公共模型' }}</div><div class="association"><select v-model.number="selectedPublicModels[row.id]" aria-label="选择对外模型"><option :value="null">选择已有模型</option><option v-for="model in publicModels" :key="model.id" :value="model.id">{{ model.display_name }}</option></select><ElButton size="small" :disabled="selectedPublicModels[row.id] == null || associating !== null" :loading="associating === row.id" @click="associate(row.id)">关联</ElButton></div></td>
-          <td><div class="row-actions"><ElButton size="small" :data-test="`edit-provider-model-${row.id}`" :disabled="saving" @click="editRow(row)"><ElIcon><Setting /></ElIcon>配置</ElButton><ElButton size="small" type="primary" plain :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row)">创建关联</ElButton></div></td>
+          <td><div class="row-actions"><ElButton v-if="findPricePreset(row.upstream_name)" size="small" :loading="quickPricing === row.id" :disabled="quickPricing !== null || reasoningUpdating !== null || saving" :data-test="`quick-match-provider-price-${row.id}`" @click="quickMatchPrice(row)">匹配价格</ElButton><ElButton size="small" :data-test="`edit-provider-model-${row.id}`" :disabled="saving || quickPricing !== null || reasoningUpdating !== null" @click="editRow(row)"><ElIcon><Setting /></ElIcon>配置</ElButton><ElButton size="small" type="primary" plain :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row)">创建关联</ElButton></div></td>
         </tr><tr class="model-detail-row"><td colspan="6"><div class="model-detail-content">
           <div class="model-detail-types"><span class="detail-label">模型类型</span><ElTag v-for="type in row.model_types ?? []" :key="type" size="small" effect="plain">{{ typeLabel(type) }}</ElTag><span v-if="!row.model_types?.length" class="detail-muted">未配置</span></div>
-          <div class="model-detail-meta"><span>上下文 <b>{{ tokens(row.pi_context_window) }}</b></span><span>最大输出 <b>{{ tokens(row.pi_max_tokens) }}</b></span><span>推理 <b>{{ reasoning(row.pi_reasoning) }}</b></span></div>
-          <div class="model-detail-cache"><span>倍率 <b>{{ row.pricing_multiplier }}×</b></span><span v-for="[key, label] in priceFields.slice(2)" :key="key">{{ label }} <b>{{ effectivePrice(row[key], row.pricing_multiplier) }}</b></span></div>
+          <div class="model-detail-meta"><span>上下文 <b>{{ tokens(row.pi_context_window) }}</b></span><span>最大输出 <b>{{ tokens(row.pi_max_tokens) }}</b></span><span>推理 <b>{{ reasoning(row.pi_reasoning) }}</b><ElButton link size="small" :loading="reasoningUpdating === row.id" :disabled="reasoningUpdating !== null || quickPricing !== null || saving" :data-test="`toggle-provider-reasoning-${row.id}`" @click="toggleReasoning(row)">{{ row.pi_reasoning === true ? '关闭' : '开启' }}推理</ElButton></span></div>
+          <div class="model-detail-cache"><span>倍率 <b>{{ supplierMultiplier }} × {{ row.pricing_multiplier }} = {{ effectiveMultiplier(row.pricing_multiplier) }}×</b></span><span v-for="[key, label] in priceFields.slice(2)" :key="key">{{ label }} <b>{{ effectivePrice(row[key], row.pricing_multiplier) }}</b></span></div>
+          <div class="context-price-line"><b>短上下文</b><span v-for="[key, label] in priceFields" :key="key">{{ label }} {{ effectivePrice(row[key], row.pricing_multiplier) }}</span></div>
+          <div class="context-price-line"><b>长上下文</b><span v-for="[key, label] in longContextPriceFields" :key="key">{{ label }} {{ effectivePrice(row[key], row.pricing_multiplier) }}</span></div>
           <div class="model-detail-periods"><span v-for="period in ratePeriods" :key="period.key"><b>{{ period.label }}</b><template v-for="[key, label] in priceFields" :key="key"> · {{ label }} {{ effectivePrice(row[`${period.prefix}${key}`], row.pricing_multiplier) }}</template></span></div>
         </div></td></tr></tbody>
       </table>
@@ -312,11 +403,12 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
           <ElTag size="small" :type="row.pricing_unit === 'points' ? 'warning' : 'primary'" effect="light">{{ row.pricing_unit === 'points' ? '积分' : '货币' }}</ElTag>
         </div>
         <div class="model-capabilities" aria-label="模型类型"><ElTag v-for="type in row.model_types ?? []" :key="type" size="small" effect="plain">{{ typeLabel(type) }}</ElTag><span v-if="!row.model_types?.length">类型未配置</span></div>
-        <div class="model-meta-grid"><div><span>上下文窗口</span><strong>{{ tokens(row.pi_context_window) }}</strong></div><div><span>最大输出</span><strong>{{ tokens(row.pi_max_tokens) }}</strong></div><div><span>推理能力</span><strong>{{ reasoning(row.pi_reasoning) }}</strong></div></div>
+        <div class="model-meta-grid"><div><span>上下文窗口</span><strong>{{ tokens(row.pi_context_window) }}</strong></div><div><span>最大输出</span><strong>{{ tokens(row.pi_max_tokens) }}</strong></div><div><span>推理能力</span><strong>{{ reasoning(row.pi_reasoning) }}</strong><ElButton link size="small" :loading="reasoningUpdating === row.id" :disabled="reasoningUpdating !== null || quickPricing !== null || saving" :data-test="`toggle-provider-reasoning-${row.id}`" @click="toggleReasoning(row)">{{ row.pi_reasoning === true ? '关闭推理' : '开启推理' }}</ElButton></div></div>
         <section class="upstream-pricing" aria-label="供应商模型内部费率">
           <div class="price-caption">内部费率 <span>每百万 Token</span></div>
-          <div class="upstream-price-grid"><div><span>输入</span><strong>{{ effectivePrice(row.input_price_per_million, row.pricing_multiplier) }}</strong></div><div><span>输出</span><strong>{{ effectivePrice(row.output_price_per_million, row.pricing_multiplier) }}</strong></div></div>
-          <div class="cache-prices"><span v-for="[key, label] in priceFields.slice(2)" :key="key">{{ label }} <b>{{ effectivePrice(row[key], row.pricing_multiplier) }}</b></span></div>
+          <div class="multiplier-caption">综合倍率 {{ supplierMultiplier }} × {{ row.pricing_multiplier }} = <b>{{ effectiveMultiplier(row.pricing_multiplier) }}×</b></div>
+          <div class="context-price-line"><b>短上下文</b><span v-for="[key, label] in priceFields" :key="key">{{ label }} {{ effectivePrice(row[key], row.pricing_multiplier) }}</span></div>
+          <div class="context-price-line"><b>长上下文</b><span v-for="[key, label] in longContextPriceFields" :key="key">{{ label }} {{ effectivePrice(row[key], row.pricing_multiplier) }}</span></div>
         </section>
         <section class="peak-pricing" aria-label="高峰与低峰价格"><div v-for="period in ratePeriods" :key="period.key"><span>{{ period.label }}</span><strong v-for="[key, label] in priceFields" :key="key">{{ label }} {{ effectivePrice(row[`${period.prefix}${key}`], row.pricing_multiplier) }}</strong></div></section>
         <div class="upstream-linked">
@@ -324,7 +416,7 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
           <div :data-test="`linked-public-models-${row.id}`" class="linked-tags"><span v-for="(linked, index) in linkedModels(row.id)" :key="index" :title="linked">{{ linked }}</span><small v-if="!linkedModels(row.id).length">暂无关联，可选择已有模型</small></div>
           <div class="association"><select v-model.number="selectedPublicModels[row.id]" aria-label="选择对外模型"><option :value="null">选择已有公共模型</option><option v-for="model in publicModels" :key="model.id" :value="model.id">{{ model.display_name }}</option></select><ElButton size="small" :disabled="selectedPublicModels[row.id] == null || associating !== null" :loading="associating === row.id" @click="associate(row.id)">关联</ElButton></div>
         </div>
-        <div class="row-actions card-footer"><ElButton size="small" :data-test="`edit-provider-model-${row.id}`" :disabled="saving" @click="editRow(row)"><ElIcon><Setting /></ElIcon>快速配置</ElButton><ElButton size="small" type="primary" plain :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row)">创建公共模型并关联</ElButton></div>
+        <div class="row-actions card-footer"><ElButton v-if="findPricePreset(row.upstream_name)" size="small" :loading="quickPricing === row.id" :disabled="quickPricing !== null || reasoningUpdating !== null || saving" :data-test="`quick-match-provider-price-${row.id}`" @click="quickMatchPrice(row)">快速匹配价格</ElButton><ElButton size="small" :data-test="`edit-provider-model-${row.id}`" :disabled="saving || quickPricing !== null || reasoningUpdating !== null" @click="editRow(row)"><ElIcon><Setting /></ElIcon>快速配置</ElButton><ElButton size="small" type="primary" plain :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row)">创建公共模型并关联</ElButton></div>
       </article>
     </div>
     <ElDialog v-model="formOpen" class="provider-model-config-dialog" :title="editing === null ? '添加供应商模型' : '配置供应商模型'" width="min(94vw, 60rem)" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" :teleported="false" destroy-on-close data-test="internal-model-dialog" @close="error = ''">
@@ -336,13 +428,14 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
         <label>内部展示名称<ElInput v-model="draft.display_name" :disabled="saving" /></label>
         </div>
         <fieldset class="type-picker" :disabled="saving"><legend>模型类型 <small>可多选</small></legend><div class="type-options"><button v-for="option in modelTypeOptions" :key="option.value" type="button" :aria-pressed="draft.model_types?.includes(option.value) ?? false" :data-test="`model-type-${option.value}`" @click="draft.model_types = (draft.model_types ?? []).includes(option.value) ? (draft.model_types ?? []).filter(type => type !== option.value) : [...(draft.model_types ?? []), option.value]"><span class="type-check">✓</span>{{ option.label }}</button></div></fieldset>
-        <div class="basic-grid"><label>上下文窗口<ElInputNumber v-model="draft.pi_context_window" :min="1" :disabled="saving" controls-position="right" /></label><label>最大输出 Token<ElInputNumber v-model="draft.pi_max_tokens" :min="1" :disabled="saving" controls-position="right" /></label><label>推理能力<select v-model="draft.pi_reasoning" :disabled="saving"><option :value="null">未指定</option><option :value="true">支持推理</option><option :value="false">不支持推理</option></select></label></div></section>
+        <div class="basic-grid"><label>上下文窗口<ElInputNumber v-model="draft.pi_context_window" :min="1" :disabled="saving" controls-position="right" /></label><label>最大输出 Token<ElInputNumber v-model="draft.pi_max_tokens" :min="1" :disabled="saving" controls-position="right" /></label><fieldset class="reasoning-picker" :disabled="saving"><legend>推理能力</legend><ElRadioGroup v-model="reasoningSelection" aria-label="推理能力" data-test="provider-model-reasoning"><ElRadioButton value="unset">未指定</ElRadioButton><ElRadioButton value="true">支持推理</ElRadioButton><ElRadioButton value="false">不支持</ElRadioButton></ElRadioGroup></fieldset></div></section>
         <section class="editor-section"><div class="editor-section-heading"><span>02</span><div><h3>内部费率</h3><p>每百万 Token；留空表示未配置，0 表示免费</p></div><select v-model="draft.pricing_unit" :disabled="saving" data-test="internal-pricing-unit"><option value="money">货币</option><option value="points">积分</option></select></div>
-        <div class="preset-panel"><div><span class="preset-kicker">PRICE PRESETS · {{ PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT }}</span><strong>{{ matchingPreset ? `识别到 ${matchingPreset.provider} ${matchingPreset.model}` : '匹配厂商公开参考价' }}</strong><p v-if="matchingPreset?.note">{{ matchingPreset.note }}</p><p>价格为 USD / 百万 Token；自动匹配默认采用标准短上下文价。可选择不同服务模式和上下文档位后应用，实际供应商折扣请手动调整。</p></div><div class="preset-controls"><select v-model="selectedPresetId" data-test="provider-price-preset"><option value="">选择价格预设…</option><optgroup v-for="brand in [...new Set(PROVIDER_MODEL_PRICE_PRESETS.map(item => item.provider))]" :key="brand" :label="brand"><option v-for="item in PROVIDER_MODEL_PRICE_PRESETS.filter(value => value.provider === brand)" :key="item.id" :value="item.id">{{ item.model }}</option></optgroup></select><select v-if="selectedPriceVariants.length" v-model="selectedPriceVariantId" data-test="provider-price-variant"><option v-for="variant in selectedPriceVariants" :key="variant.id" :value="variant.id">{{ variant.label }}</option></select><ElButton size="small" :disabled="!matchingPreset" data-test="auto-match-provider-price" @click="applyMatchingPreset">自动匹配</ElButton><ElButton size="small" type="primary" plain :disabled="!selectedPresetId" data-test="apply-provider-price-preset" @click="applySelectedPreset">应用预设</ElButton></div><a v-if="selectedPresetId" :href="selectedPreset?.source" target="_blank" rel="noopener noreferrer">查看价格来源 ↗</a></div>
-        <div class="rate-period"><div class="rate-period-heading"><strong>标准费率</strong><span>USD / 百万 Token</span></div><div class="price-grid"><label v-for="[key, title] in periodPriceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[key]" :data-test="`internal-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></div>
+        <div class="preset-panel"><div><span class="preset-kicker">PRICE PRESETS · {{ PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT }}</span><strong>{{ matchingPreset ? `识别到 ${matchingPreset.provider} ${matchingPreset.model}` : '匹配厂商公开参考价' }}</strong><p v-if="matchingPreset?.note">{{ matchingPreset.note }}</p><p>价格为 USD / 百万 Token；自动匹配同时填入标准模式的短、长上下文价格。选择其他服务模式后也会同时填入该模式的两档价格，实际供应商折扣请手动调整。</p></div><div class="preset-controls"><select v-model="selectedPresetId" data-test="provider-price-preset"><option value="">选择价格预设…</option><optgroup v-for="brand in [...new Set(PROVIDER_MODEL_PRICE_PRESETS.map(item => item.provider))]" :key="brand" :label="brand"><option v-for="item in PROVIDER_MODEL_PRICE_PRESETS.filter(value => value.provider === brand)" :key="item.id" :value="item.id">{{ item.model }}</option></optgroup></select><select v-if="selectedPriceVariants.length" v-model="selectedPriceVariantId" data-test="provider-price-variant"><option v-for="variant in selectedPriceVariants" :key="variant.id" :value="variant.id">{{ variant.label }}</option></select><ElButton size="small" :disabled="!matchingPreset" data-test="auto-match-provider-price" @click="applyMatchingPreset">自动匹配</ElButton><ElButton size="small" type="primary" plain :disabled="!selectedPresetId" data-test="apply-provider-price-preset" @click="applySelectedPreset">应用预设</ElButton></div><a v-if="selectedPresetId" :href="selectedPreset?.source" target="_blank" rel="noopener noreferrer">查看价格来源 ↗</a></div>
+        <div class="rate-period"><div class="rate-period-heading"><strong>短上下文费率</strong><span>USD / 百万 Token</span></div><div class="price-grid"><label v-for="[key, title] in periodPriceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[key]" :data-test="`internal-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></div>
+        <div class="rate-period long-context"><div class="rate-period-heading"><strong>长上下文费率</strong><span>超过供应商短上下文阈值时使用</span></div><div class="price-grid"><label v-for="[key, title] in longContextPriceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[key]" :data-test="`internal-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></div>
         <div class="rate-period peak"><div class="rate-period-heading"><strong>高峰费率</strong><span>高峰时段由上游定义</span></div><div class="price-grid"><label v-for="[key, title] in periodPriceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[`peak_${key}`]" :data-test="`internal-peak-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></div>
         <div class="rate-period off-peak"><div class="rate-period-heading"><strong>低峰费率</strong><span>低峰时段由上游定义</span></div><div class="price-grid"><label v-for="[key, title] in periodPriceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[`off_peak_${key}`]" :data-test="`internal-off-peak-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></div>
-        <div class="multiplier-row"><div><strong>供应商模型倍率</strong><p>用于展示有效成本 = 费率 × 倍率</p></div><ElInput v-model="draft.pricing_multiplier" data-test="provider-model-pricing-multiplier" :disabled="saving" inputmode="decimal" /></div></section>
+        <div class="multiplier-row"><div><strong>供应商模型倍率</strong><p>综合倍率 = 供应商倍率 {{ supplierMultiplier }} × 模型倍率</p></div><ElInput v-model="draft.pricing_multiplier" data-test="provider-model-pricing-multiplier" :disabled="saving" inputmode="decimal" /></div></section>
         <div v-if="error" class="dialog-error" role="alert">{{ error }}</div>
         <div class="dialog-footer"><ElButton :disabled="saving" @click="formOpen = false">取消</ElButton><ElButton native-type="submit" type="primary" :loading="saving" data-test="save-internal-model">保存配置</ElButton></div>
       </form>
@@ -362,11 +455,11 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
 </template>
 
 <style scoped>
-.provider-models { display: grid; gap: 1.25rem; }
+.provider-models { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; gap: 1.25rem; }
 .toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .75rem; padding: 1rem; background: var(--gateway-surface, white); border: 1px solid var(--gateway-border); border-radius: 1rem; }
 .toolbar-search { flex: 1 1 18rem; max-width: 32rem; }
 .toolbar-actions, .row-actions { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
-.models-table-wrap { overflow: auto; background: white; border: 1px solid var(--gateway-border); border-radius: 1rem; }
+.models-table-wrap { min-width: 0; max-width: 100%; overflow: auto; background: white; border: 1px solid var(--gateway-border); border-radius: 1rem; }
 .models-table { width: 100%; border-collapse: collapse; text-align: left; }
 .models-table th, .models-table td { padding: .8rem 1rem; border-bottom: 1px solid #e8edf4; }
 .models-table thead th { color: #64748b; font-size: .77rem; font-weight: 700; background: #f8fafc; white-space: nowrap; }
@@ -384,6 +477,12 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
 .model-detail-meta b, .model-detail-cache b { color: #334155; font-weight: 600; }
 .model-detail-periods { display: flex; flex-wrap: wrap; gap: .6rem; color: #475569; }
 .model-detail-periods span { padding: .22rem .45rem; background: #f1f5f9; border-radius: .35rem; }
+.context-price-line { display: flex; flex-wrap: wrap; gap: .35rem .7rem; min-width: 0; padding: .45rem .6rem; color: #475569; font-size: .72rem; background: #f1f5f9; border-radius: .4rem; }
+.context-price-line b { color: #334155; }
+.upstream-pricing .context-price-line { margin: .45rem; }
+.multiplier-caption { padding: .45rem .7rem; color: #64748b; font-size: .7rem; }
+.reasoning-picker { grid-column: 1 / -1; min-width: 0; margin: 0; padding: .65rem; border: 1px solid #e5eaf1; border-radius: .6rem; }
+.reasoning-picker legend { color: #334155; font-size: .76rem; }
 .detail-muted { color: #94a3b8; }
 .models-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); gap: 1rem; align-items: stretch; }
 .upstream-card { display: flex; flex-direction: column; gap: .8rem; min-width: 0; padding: 1rem; background: white; border: 1px solid #e2e8f0; border-radius: .85rem; box-shadow: 0 3px 12px #0f172a04; }

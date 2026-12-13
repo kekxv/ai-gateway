@@ -1,10 +1,13 @@
+import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderModel, ProviderResponse } from '@/api/types'
 import { routes } from '@/router'
 import ModelPriceComparisonView from '@/views/ModelPriceComparisonView.vue'
+
+vi.mock('vue-echarts', () => ({ default: defineComponent({ name: 'VChartStub', props: ['option'], template: '<div class="v-chart-stub" />' }) }))
 
 const provider: ProviderResponse = {
   id: 11, name: '主供应商', enabled: true, has_credential: true,
@@ -17,6 +20,12 @@ const secondary = { ...provider, id: 12, name: '备用供应商', enabled: false
 const internal: ProviderModel = {
   id: 71, provider_id: 11, upstream_name: 'native-chat', display_name: '内部聊天', pricing_unit: 'money',
   model_types: ['text'], pi_context_window: null, pi_max_tokens: null, pi_reasoning: null,
+  long_context_input_price_per_million: null,
+  long_context_output_price_per_million: null,
+  long_context_cache_read_price_per_million: null,
+  long_context_cache_write_price_per_million: null,
+  long_context_cache_write_30m_price_per_million: null,
+  long_context_cache_write_12h_price_per_million: null,
   pricing_multiplier: '1.5',
   input_price_per_million: '0.10000001', output_price_per_million: '0.2', cache_read_price_per_million: '0E-8',
   cache_write_price_per_million: null, cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null,
@@ -68,22 +77,42 @@ describe('供应商模型成本对比', () => {
     const row = wrapper.get('[data-test="comparison-provider-model-72"]')
     expect(row.text()).toContain('备用供应商')
     expect(row.text()).toContain('已停用')
-    expect(row.get('[data-price="input"]').text()).toBe('7.5')
+    expect(row.get('[data-price="input"]').text()).toBe('67.5')
     expect(wrapper.findAll('[data-test="comparison-provider-model-71"]')).toHaveLength(1)
     expect(publicRequests).toBe(0)
     wrapper.unmount()
   })
 
-  it('保留八位精度并按供应商模型倍率展示标准、高峰与低峰价', async () => {
+  it('保留八位精度并按供应商与模型的综合倍率展示标准、高峰与低峰价', async () => {
     const wrapper = await open()
     const row = wrapper.get('[data-test="comparison-provider-model-71"]')
-    expect(row.get('[data-price="input"]').text()).toBe('0.15000002')
-    expect(row.get('[data-price="output"]').text()).toBe('0.3')
-    expect(row.get('[data-price="peak-input"]').text()).toBe('0.3')
-    expect(row.get('[data-price="off-peak-output"]').text()).toBe('0.15')
+    expect(row.get('[data-price="input"]').text()).toBe('1.35000014')
+    expect(row.get('[data-price="output"]').text()).toBe('2.7')
+    expect(row.get('[data-price="peak-input"]').text()).toBe('2.7')
+    expect(row.get('[data-price="off-peak-output"]').text()).toBe('1.35')
     expect(row.get('[data-price="cacheRead"]').text()).toBe('0')
     expect(row.get('[data-price="cacheWrite"]').text()).toBe('未配置')
     expect(row.get('[data-price="cacheWrite30m"]').text()).toBe('未配置')
+    wrapper.unmount()
+  })
+
+  it('按两个倍率分别计算长上下文价，并为选中模型生成可切换的图表配置', async () => {
+    const longModel = {
+      ...internal,
+      long_context_input_price_per_million: '0.4', long_context_output_price_per_million: '0.8',
+    }
+    server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([longModel, unpriced])))
+    const wrapper = await open()
+    const row = wrapper.get('[data-test="comparison-provider-model-71"]')
+    expect(row.get('[data-price="long-input"]').text()).toBe('5.4')
+    expect(wrapper.get('[data-test="comparison-summary"]').text()).toContain('长上下文 5.4 / 10.8')
+    const chart = wrapper.getComponent({ name: 'VChartStub' })
+    const option = () => chart.props('option') as { series: { type: string; data: (number | null)[] }[] }
+    expect(option().series[0]?.data).toEqual([1.35000014, null])
+    await wrapper.get('[data-test="price-chart-context"]').get('input[value="long"]').setValue(true)
+    await wrapper.get('[data-test="price-chart-type"]').get('input[value="line"]').setValue(true)
+    expect(option().series[0]?.type).toBe('line')
+    expect(option().series[0]?.data).toEqual([5.4, null])
     wrapper.unmount()
   })
 
