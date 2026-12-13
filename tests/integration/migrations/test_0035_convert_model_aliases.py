@@ -307,7 +307,7 @@ async def test_0035_alias_upgrade_and_downgrade_round_trip(
 
         await connection.commit()
 
-        await asyncio.to_thread(_upgrade, "head")
+        await asyncio.to_thread(_upgrade, "0035")
         await connection.begin()
 
         standalone = (
