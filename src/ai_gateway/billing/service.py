@@ -17,6 +17,8 @@ from sqlalchemy.orm import aliased
 
 from ai_gateway.billing.multipliers import get_effective_multipliers
 from ai_gateway.billing.pricing import MONEY_QUANTUM, PricedModel, calculate_cost
+from ai_gateway.billing.provider_pricing import calculate_provider_cost
+from ai_gateway.catalog.schemas import ProviderModelCreate
 from ai_gateway.core.enums import LedgerKind, UsageSource
 from ai_gateway.core.errors import GatewayError
 from ai_gateway.db.models import Account, LedgerEntry
@@ -93,6 +95,7 @@ class BalanceReservation:
     idempotency_key: str
     amount: Decimal
     balance_after: Decimal
+    pricing_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,6 +300,7 @@ class BillingService:
                         idempotency_key=normalized_key,
                         amount=reserved_amount,
                         balance_after=account.balance,
+                        pricing_at=effective_pricing_at,
                     )
         except IntegrityError as exc:
             raise IdempotencyConflict from exc
@@ -314,6 +318,7 @@ class BillingService:
         expected_recovery_version: int | None = None,
         expected_recovery_claim: str | None = None,
         provider: Provider | None = None,
+        provider_model: ProviderModelCreate | None = None,
     ) -> SettlementResult:
         normalized_key = _normalize_idempotency_key(
             idempotency_key,
@@ -356,6 +361,7 @@ class BillingService:
                         cost_amount=cost_amount,
                         provider=provider,
                         pricing_at=pricing_at,
+                        provider_model=provider_model,
                     )
                     fingerprint = _settlement_fingerprint(
                         reservation_id=reservation_id,
@@ -1022,6 +1028,7 @@ def _settlement_costs(
     cost_amount: Decimal | None,
     provider: Provider | None = None,
     pricing_at: datetime | None = None,
+    provider_model: ProviderModelCreate | None = None,
 ) -> tuple[Decimal, Decimal]:
     if cost is not None:
         if model is not None:
@@ -1061,6 +1068,10 @@ def _settlement_costs(
         ),
         "settlement cost amount",
     )
+    if provider_model is not None:
+        configured_cost = calculate_provider_cost(provider_model, usage, cost_mult, pricing_at)
+        if configured_cost is not None:
+            platform_cost = _money(configured_cost, "settlement cost amount")
     return public_cost, platform_cost
 
 
@@ -1075,6 +1086,11 @@ def _reservation_from_entry(entry: LedgerEntry, *, user_id: int) -> BalanceReser
         idempotency_key=entry.idempotency_key,
         amount=_money(-entry.amount),
         balance_after=entry.balance_after,
+        pricing_at=(
+            datetime.fromisoformat(str(entry.metadata_json["pricing_at"]))
+            if entry.metadata_json.get("pricing_at") is not None
+            else None
+        ),
     )
 
 

@@ -21,6 +21,7 @@ from sqlalchemy.orm import selectinload
 from ai_gateway.audit.service import AuditService, RequestContext, RequestFailure, RequestResult
 from ai_gateway.auth.api_key import ApiKeyPrincipal, authenticate_api_key, extract_api_key
 from ai_gateway.billing.pricing import PricedModel
+from ai_gateway.billing.provider_pricing import calculate_provider_cost
 from ai_gateway.billing.service import (
     AdjustmentResult,
     BalanceReservation,
@@ -37,7 +38,7 @@ from ai_gateway.billing.usage import (
     extract_provider_usage,
 )
 from ai_gateway.catalog.repository import CatalogRepository
-from ai_gateway.catalog.schemas import ResolvedModel
+from ai_gateway.catalog.schemas import ProviderModelCreate, ResolvedModel
 from ai_gateway.core.config import Settings, get_settings
 from ai_gateway.core.enums import Protocol, UsageSource
 from ai_gateway.core.errors import GatewayError
@@ -165,6 +166,7 @@ class WebSocketUsage:
         self._has_native = False
         self._openai_response_ids: set[str] = set()
         self._gemini_last = CanonicalUsage(0, 0)
+        self._native_responses: list[CanonicalUsage] = []
 
     def observe_client(self, frame: Frame) -> None:
         self.observe("client", frame)
@@ -301,6 +303,7 @@ class WebSocketUsage:
             if event.identity in self._openai_response_ids:
                 return False
             self._openai_response_ids.add(event.identity)
+            self._native_responses.append(event.usage)
             input_delta = event.usage.input_tokens
             output_delta = event.usage.output_tokens
             cache_read_delta = event.usage.cache_read_tokens
@@ -315,6 +318,21 @@ class WebSocketUsage:
         self._native_cache_write_12h += cache_write_12h_delta
         self._has_native = True
         return True
+
+    def pricing_usages(self, total: CanonicalUsage) -> list[CanonicalUsage]:
+        """Each OpenAI response has its own context-length tier, even on one socket."""
+        if not self._native_responses:
+            return [total]
+        native = CanonicalUsage(
+            self._native_input,
+            self._native_output,
+            self._native_cache_read,
+            self._native_cache_write,
+            self._native_cache_write_30m,
+            self._native_cache_write_12h,
+        )
+        tail = _usage_delta(total, native)
+        return [*self._native_responses, *([tail] if _total_tokens(tail) else [])]
 
     def _copy(self) -> WebSocketUsage:
         copied = WebSocketUsage(self.protocol, responses=self.responses)
@@ -333,6 +351,7 @@ class WebSocketUsage:
         copied._has_native = self._has_native
         copied._openai_response_ids = self._openai_response_ids.copy()
         copied._gemini_last = self._gemini_last
+        copied._native_responses = self._native_responses.copy()
         return copied
 
 
@@ -359,6 +378,7 @@ class WebSocketBillingCycle:
         interval_seconds: float = 60,
         reservation_ttl_seconds: float = 300,
         provider: Provider | None = None,
+        provider_model: ProviderModelCreate | None = None,
     ) -> None:
         self._billing = billing
         self._user_id = user_id
@@ -379,6 +399,7 @@ class WebSocketBillingCycle:
         self._last_settled_request_id: str | None = None
         self._lock = anyio.Lock()
         self._provider = provider
+        self._provider_model = provider_model
         self.actual_cost = Decimal("0")
         self.cost_amount = Decimal("0")
         self.charged_cost = Decimal("0")
@@ -627,7 +648,7 @@ class WebSocketBillingCycle:
         return max(Decimal("0"), self._costs(current.usage)[1] - self.cost_amount)
 
     def _costs(self, usage: CanonicalUsage) -> tuple[Decimal, Decimal]:
-        return _settlement_costs(
+        customer_cost, supplier_cost = _settlement_costs(
             model=self._model,
             usage=usage,
             cost=None,
@@ -635,6 +656,15 @@ class WebSocketBillingCycle:
             provider=self._provider,
             pricing_at=self._pricing_at,
         )
+        if self._provider_model is not None:
+            multiplier = self._provider.cost_multiplier if self._provider else Decimal("1")
+            costs = [
+                calculate_provider_cost(self._provider_model, item, multiplier, self._pricing_at)
+                for item in self._usage.pricing_usages(usage)
+            ]
+            if costs and all(cost is not None for cost in costs):
+                supplier_cost = sum((cost for cost in costs if cost is not None), Decimal("0"))
+        return customer_cost, supplier_cost
 
     async def _settle(
         self,
@@ -812,6 +842,7 @@ class WebSocketGatewayService:
                     300,
                 ),
                 provider=provider,
+                provider_model=route.provider_model_pricing,
             )
             await billing_cycle.reserve_initial(
                 estimated_input_tokens=estimate_websocket_frame_tokens(initial_request)

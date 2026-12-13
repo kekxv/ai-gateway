@@ -453,6 +453,14 @@ export interface ModelSyncResult {
   created_provider_models: number
 }
 
+export interface AdditionalModelRate {
+  label: string
+  unit: 'million_tokens' | 'minute' | 'million_characters' | 'call' | 'image'
+  modality: 'text' | 'audio' | 'image' | 'general'
+  mode: 'standard' | 'fast' | 'ultrafast' | 'batch' | 'flex' | 'standby'
+  price: string
+}
+
 export interface ProviderModel {
   id: number
   provider_id: number
@@ -463,6 +471,23 @@ export interface ProviderModel {
   pi_context_window: number | null
   pi_max_tokens: number | null
   pi_reasoning: boolean | null
+  short_context_max_tokens?: number | null
+  peak_start_hour?: number | null
+  peak_end_hour?: number | null
+  pricing_timezone?: string
+  additional_rates?: AdditionalModelRate[] | null
+  long_context_peak_input_price_per_million?: string | null
+  long_context_peak_output_price_per_million?: string | null
+  long_context_peak_cache_read_price_per_million?: string | null
+  long_context_peak_cache_write_price_per_million?: string | null
+  long_context_peak_cache_write_30m_price_per_million?: string | null
+  long_context_peak_cache_write_12h_price_per_million?: string | null
+  long_context_off_peak_input_price_per_million?: string | null
+  long_context_off_peak_output_price_per_million?: string | null
+  long_context_off_peak_cache_read_price_per_million?: string | null
+  long_context_off_peak_cache_write_price_per_million?: string | null
+  long_context_off_peak_cache_write_30m_price_per_million?: string | null
+  long_context_off_peak_cache_write_12h_price_per_million?: string | null
   pricing_multiplier: string | number
   long_context_input_price_per_million: string | null
   long_context_output_price_per_million: string | null

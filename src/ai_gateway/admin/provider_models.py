@@ -3,6 +3,8 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -83,7 +85,14 @@ async def update_provider_model(
     model_id: int, payload: ProviderModelUpdate, session: Session, _: AdminUser
 ) -> ProviderModelResponse:
     model = await get_provider_model(session, model_id)
-    for key, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    try:
+        ProviderModelCreate.model_validate(
+            {**{key: getattr(model, key) for key in ProviderModelCreate.model_fields}, **changes}
+        )
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from exc
+    for key, value in changes.items():
         setattr(model, key, value)
     await session.flush()
     response = ProviderModelResponse.model_validate(model)

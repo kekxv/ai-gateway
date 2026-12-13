@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
+from ai_gateway.catalog.schemas import ProviderModelCreate
 from ai_gateway.core.enums import Protocol, RouteRuntimeState
 from ai_gateway.core.errors import GatewayError
 
@@ -28,6 +29,7 @@ class RouteCandidate:
     extra_headers_encrypted: bytes | None = None
     provider_public_multiplier: Decimal = Decimal("1.00")
     provider_cost_multiplier: Decimal = Decimal("1.00")
+    provider_model_pricing: ProviderModelCreate | None = None
 
     @property
     def id(self) -> int:

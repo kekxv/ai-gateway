@@ -1,4 +1,4 @@
-import type { ProviderModelCreate } from '@/api/types'
+import type { AdditionalModelRate, ProviderModelCreate } from '@/api/types'
 
 type PriceFields = Pick<ProviderModelCreate,
   | 'long_context_input_price_per_million' | 'long_context_output_price_per_million'
@@ -23,6 +23,8 @@ export interface ProviderModelPricePreset extends PriceFields {
   source: string
   note?: string
   variants?: ProviderModelPriceVariant[]
+  short_context_max_tokens?: number | null
+  additional_rates?: AdditionalModelRate[]
 }
 
 export interface ProviderModelPriceVariant {
@@ -90,7 +92,7 @@ function openAiPreset(
       'cache_write_12h_price_per_million',
     ] as const) values[`long_context_${key}`] = long.prices[key]
   }
-  return preset(id, 'OpenAI', model, aliases, values, openai, note, variants)
+  return { ...preset(id, 'OpenAI', model, aliases, values, openai, note, variants), short_context_max_tokens: long ? 272000 : null }
 }
 
 const openai = 'https://developers.openai.com/api/docs/pricing.md'
@@ -100,6 +102,19 @@ const deepseek = 'https://api-docs.deepseek.com/quick_start/pricing/'
 const qwen = 'https://www.alibabacloud.com/help/en/model-studio/model-pricing'
 const xai = 'https://docs.x.ai/docs/models'
 const openAiPricingNote = '来自 OpenAI 官方定价表；价格单位为 USD / 百万 Token。长上下文指输入超过 272k Token。快速、超快速、Batch、Flex 为独立计价模式。部分型号另有后台任务折扣、区域处理费及 Private Inference 附加费；GPT-6.2 Astra/Sol 超快速表价优惠截至 2027-02-28。以上特殊计费不在预设费率内，请按供应商实际账单调整。'
+
+function additionalRate(label: string, price: string, unit: AdditionalModelRate['unit'], modality: AdditionalModelRate['modality'], mode: AdditionalModelRate['mode'] = 'standard'): AdditionalModelRate {
+  return { label, price, unit, modality, mode }
+}
+
+function multimodalPreset(name: string, rates: AdditionalModelRate[], input: string | null = null, output: string | null = null, cached: string | null = null): ProviderModelPricePreset {
+  const values = rate(input ?? '0', output ?? '0', cached)
+  for (const prefix of ['', 'peak_', 'off_peak_'] as const) {
+    values[`${prefix}input_price_per_million`] = input
+    values[`${prefix}output_price_per_million`] = output
+  }
+  return { ...preset(`openai-${name}`, 'OpenAI', name, [name], values, openai, '按报价列示的模态和单位计价；不同单位分别对比。'), additional_rates: rates }
+}
 
 /** OpenAI official token rates, USD per million; source checked against caller-provided pricing data. */
 export const PROVIDER_MODEL_PRICE_PRESETS: ProviderModelPricePreset[] = [
@@ -115,6 +130,216 @@ export const PROVIDER_MODEL_PRICE_PRESETS: ProviderModelPricePreset[] = [
     peak_cache_read_price_per_million: '0.044', off_peak_cache_read_price_per_million: '0.022',
     cache_read_price_per_million: '0.022',
   }, deepseek, '官方分别列出峰时与非峰时价格；缓存命中价格单独列示。'),
+  openAiPreset('openai-gpt-6-cyber', 'gpt-6-cyber', ['gpt-6-cyber'], [
+    openAiVariant('standard-short', '标准 · 短上下文', ['20', '100', '2', '25', '50']),
+    openAiVariant('standard-long', '标准 · 长上下文', ['40', '150', '4', '50', '100']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-5.6-cyber', 'gpt-5.6-cyber', ['gpt-5.6-cyber'], [
+    openAiVariant('standard', '标准', ['12.5', '75', '1.25', '15.625', '31.25']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-5.5-cyber-preview', 'gpt-5.5-cyber-preview', ['gpt-5.5-cyber-preview'], [
+    openAiVariant('standard', '标准', ['12.5', '75', '1.25']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-6-rosalind', 'gpt-6-rosalind', ['gpt-6-rosalind'], [
+    openAiVariant('standard-short', '标准 · 短上下文', ['10', '50', '1', '12.5', '25']),
+    openAiVariant('standard-long', '标准 · 长上下文', ['20', '75', '2', '25', '50']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-rosalind-research', 'gpt-rosalind-research', ['gpt-rosalind-research'], [
+    openAiVariant('standard', '标准', ['5', '25', '0.5']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-rosalind-discovery', 'gpt-rosalind-discovery', ['gpt-rosalind-discovery'], [
+    openAiVariant('standard', '标准', ['5', '25', '0.5']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-6.2-astra-law', 'gpt-6.2-astra-law', ['gpt-6.2-astra-law'], [
+    openAiVariant('standard-short', '标准 · 短上下文', ['8', '40', '0.4', '10', '20']),
+    openAiVariant('standard-long', '标准 · 长上下文', ['16', '60', '0.8', '20', '40']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-6-astra-law', 'gpt-6-astra-law', ['gpt-6-astra-law'], [
+    openAiVariant('standard-short', '标准 · 短上下文', ['10', '50', '1']),
+    openAiVariant('standard-long', '标准 · 长上下文', ['20', '75', '2']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-6.3-astra-healthcare', 'gpt-6.3-astra-healthcare', ['gpt-6.3-astra-healthcare'], [
+    openAiVariant('standard-short', '标准 · 短上下文', ['8', '40', '0.4', '10', '20']),
+    openAiVariant('standard-long', '标准 · 长上下文', ['16', '60', '0.8', '20', '40']),
+    openAiVariant('fast-short', '快速 · 短上下文', ['16', '80', '0.8']),
+    openAiVariant('fast-long', '快速 · 长上下文', ['32', '120', '1.6']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-6.2-astra-healthcare', 'gpt-6.2-astra-healthcare', ['gpt-6.2-astra-healthcare'], [
+    openAiVariant('standard-short', '标准 · 短上下文', ['8', '40', '0.4', '10', '20']),
+    openAiVariant('standard-long', '标准 · 长上下文', ['16', '60', '0.8', '20', '40']),
+    openAiVariant('fast-short', '快速 · 短上下文', ['16', '80', '0.8']),
+    openAiVariant('fast-long', '快速 · 长上下文', ['32', '120', '1.6']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-6.2-sol-healthcare', 'gpt-6.2-sol-healthcare', ['gpt-6.2-sol-healthcare'], [
+    openAiVariant('standard-short', '标准 · 短上下文', ['2', '10', '0.1', '2.5', '5']),
+    openAiVariant('standard-long', '标准 · 长上下文', ['4', '15', '0.2', '5', '10']),
+    openAiVariant('fast-short', '快速 · 短上下文', ['4', '20', '0.2']),
+    openAiVariant('fast-long', '快速 · 长上下文', ['8', '30', '0.4']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-6-astra-healthcare', 'gpt-6-astra-healthcare', ['gpt-6-astra-healthcare'], [
+    openAiVariant('standard-short', '标准 · 短上下文', ['10', '50', '1']),
+    openAiVariant('standard-long', '标准 · 长上下文', ['20', '75', '2']),
+    openAiVariant('fast-short', '快速 · 短上下文', ['20', '100', '2']),
+    openAiVariant('fast-long', '快速 · 长上下文', ['40', '150', '4']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-6.1-sol-healthcare', 'gpt-6.1-sol-healthcare', ['gpt-6.1-sol-healthcare'], [
+    openAiVariant('standard-short', '标准 · 短上下文', ['2', '10', '0.1']),
+    openAiVariant('standard-long', '标准 · 长上下文', ['4', '15', '0.2']),
+    openAiVariant('fast-short', '快速 · 短上下文', ['4', '20', '0.2']),
+    openAiVariant('fast-long', '快速 · 长上下文', ['8', '30', '0.4']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-6.1-terra-healthcare', 'gpt-6.1-terra-healthcare', ['gpt-6.1-terra-healthcare'], [
+    openAiVariant('standard-short', '标准 · 短上下文', ['1', '5', '0.05', '1.25', '2.5']),
+    openAiVariant('standard-long', '标准 · 长上下文', ['2', '7.5', '0.1', '2.5', '5']),
+    openAiVariant('fast-short', '快速 · 短上下文', ['2', '10', '0.1']),
+    openAiVariant('fast-long', '快速 · 长上下文', ['4', '15', '0.2']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-6-luna-healthcare', 'gpt-6-luna-healthcare', ['gpt-6-luna-healthcare'], [
+    openAiVariant('standard-short', '标准 · 短上下文', ['0.1', '0.5', '0.01', '0.125', '0.25']),
+    openAiVariant('standard-long', '标准 · 长上下文', ['0.2', '0.75', '0.02', '0.25', '0.5']),
+    openAiVariant('fast-short', '快速 · 短上下文', ['0.2', '1', '0.02']),
+    openAiVariant('fast-long', '快速 · 长上下文', ['0.4', '1.5', '0.04']),
+  ], openAiPricingNote),
+  openAiPreset('openai-chat-latest', 'chat-latest', ['chat-latest'], [
+    openAiVariant('standard', '标准', ['5', '30', '0.5']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-5.3-codex', 'gpt-5.3-codex', ['gpt-5.3-codex'], [
+    openAiVariant('standard', '标准', ['1.75', '14', '0.175']),
+    openAiVariant('fast', '快速', ['3.50', '28', '0.350']),
+  ], openAiPricingNote),
+  openAiPreset('openai-gpt-5-search-api', 'gpt-5-search-api', ['gpt-5-search-api'], [
+    openAiVariant('standard', '标准', ['1.25', '10', '0.125']),
+  ], openAiPricingNote),
+  openAiPreset('openai-text-embedding-3-small', 'text-embedding-3-small', ['text-embedding-3-small'], [
+    openAiVariant('standard', '标准', ['0.02', '0']),
+  ], openAiPricingNote),
+  openAiPreset('openai-text-embedding-3-large', 'text-embedding-3-large', ['text-embedding-3-large'], [
+    openAiVariant('standard', '标准', ['0.13', '0']),
+  ], openAiPricingNote),
+  openAiPreset('openai-text-embedding-ada-002', 'text-embedding-ada-002', ['text-embedding-ada-002'], [
+    openAiVariant('standard', '标准', ['0.1', '0']),
+  ], openAiPricingNote),
+  openAiPreset('openai-omni-moderation-latest', 'omni-moderation-latest', ['omni-moderation-latest'], [
+    openAiVariant('standard', '标准', ['0', '0']),
+  ], openAiPricingNote),
+  multimodalPreset('gpt-image-2.6-sunburst', [
+    additionalRate('图像输入', '8', 'million_tokens', 'image', 'standard'),
+    additionalRate('图像输出', '30', 'million_tokens', 'image', 'standard'),
+    additionalRate('图像缓存输入', '2', 'million_tokens', 'image', 'standard'),
+    additionalRate('文本输入', '5', 'million_tokens', 'text', 'standard'),
+    additionalRate('文本缓存输入', '1.25', 'million_tokens', 'text', 'standard'),
+    additionalRate('图像输入', '4.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('图像输出', '15.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('图像缓存输入', '1.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('文本输入', '2.5', 'million_tokens', 'text', 'batch'),
+    additionalRate('文本缓存输入', '0.625', 'million_tokens', 'text', 'batch'),
+  ], '5', null, '1.25'),
+  multimodalPreset('gpt-image-2.6-flare', [
+    additionalRate('图像输入', '8', 'million_tokens', 'image', 'standard'),
+    additionalRate('图像输出', '30', 'million_tokens', 'image', 'standard'),
+    additionalRate('图像缓存输入', '2', 'million_tokens', 'image', 'standard'),
+    additionalRate('文本输入', '5', 'million_tokens', 'text', 'standard'),
+    additionalRate('文本缓存输入', '1.25', 'million_tokens', 'text', 'standard'),
+    additionalRate('图像输入', '4.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('图像输出', '15.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('图像缓存输入', '1.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('文本输入', '2.5', 'million_tokens', 'text', 'batch'),
+    additionalRate('文本缓存输入', '0.625', 'million_tokens', 'text', 'batch'),
+  ], '5', null, '1.25'),
+  multimodalPreset('gpt-image-2.5-sunburst', [
+    additionalRate('图像输入', '8', 'million_tokens', 'image', 'standard'),
+    additionalRate('图像输出', '30', 'million_tokens', 'image', 'standard'),
+    additionalRate('图像缓存输入', '2', 'million_tokens', 'image', 'standard'),
+    additionalRate('文本输入', '5', 'million_tokens', 'text', 'standard'),
+    additionalRate('文本缓存输入', '1.25', 'million_tokens', 'text', 'standard'),
+    additionalRate('图像输入', '4.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('图像输出', '15.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('图像缓存输入', '1.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('文本输入', '2.5', 'million_tokens', 'text', 'batch'),
+    additionalRate('文本缓存输入', '0.625', 'million_tokens', 'text', 'batch'),
+  ], '5', null, '1.25'),
+  multimodalPreset('gpt-image-2.5-flare', [
+    additionalRate('图像输入', '8', 'million_tokens', 'image', 'standard'),
+    additionalRate('图像输出', '30', 'million_tokens', 'image', 'standard'),
+    additionalRate('图像缓存输入', '2', 'million_tokens', 'image', 'standard'),
+    additionalRate('文本输入', '5', 'million_tokens', 'text', 'standard'),
+    additionalRate('文本缓存输入', '1.25', 'million_tokens', 'text', 'standard'),
+    additionalRate('图像输入', '4.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('图像输出', '15.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('图像缓存输入', '1.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('文本输入', '2.5', 'million_tokens', 'text', 'batch'),
+    additionalRate('文本缓存输入', '0.625', 'million_tokens', 'text', 'batch'),
+  ], '5', null, '1.25'),
+  multimodalPreset('gpt-image-2', [
+    additionalRate('图像输入', '8', 'million_tokens', 'image', 'standard'),
+    additionalRate('图像输出', '30', 'million_tokens', 'image', 'standard'),
+    additionalRate('图像缓存输入', '2', 'million_tokens', 'image', 'standard'),
+    additionalRate('文本输入', '5', 'million_tokens', 'text', 'standard'),
+    additionalRate('文本缓存输入', '1.25', 'million_tokens', 'text', 'standard'),
+    additionalRate('图像输入', '4.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('图像输出', '15.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('图像缓存输入', '1.0', 'million_tokens', 'image', 'batch'),
+    additionalRate('文本输入', '2.5', 'million_tokens', 'text', 'batch'),
+    additionalRate('文本缓存输入', '0.625', 'million_tokens', 'text', 'batch'),
+  ], '5', null, '1.25'),
+  multimodalPreset('gpt-live-1.1', [additionalRate('活跃', '0.05', 'minute', 'audio'), additionalRate('待机', '0.02', 'minute', 'audio', 'standby')]),
+  multimodalPreset('gpt-live-1', [additionalRate('活跃', '0.05', 'minute', 'audio'), additionalRate('待机', '0.02', 'minute', 'audio', 'standby')]),
+  multimodalPreset('gpt-realtime-2.1', [
+    additionalRate('音频输入', '32', 'million_tokens', 'audio'),
+    additionalRate('音频输出', '64', 'million_tokens', 'audio'),
+    additionalRate('音频缓存输入', '0.4', 'million_tokens', 'audio'),
+    additionalRate('图像输入', '5', 'million_tokens', 'image'),
+    additionalRate('图像缓存输入', '0.5', 'million_tokens', 'image'),
+  ], '4', '24', '0.4'),
+  multimodalPreset('gpt-realtime-2.1-mini', [
+    additionalRate('音频输入', '10', 'million_tokens', 'audio'),
+    additionalRate('音频输出', '20', 'million_tokens', 'audio'),
+    additionalRate('音频缓存输入', '0.3', 'million_tokens', 'audio'),
+    additionalRate('图像输入', '0.8', 'million_tokens', 'image'),
+    additionalRate('图像缓存输入', '0.08', 'million_tokens', 'image'),
+  ], '0.6', '2.4', '0.06'),
+  multimodalPreset('gpt-realtime-2', [
+    additionalRate('音频输入', '32', 'million_tokens', 'audio'),
+    additionalRate('音频输出', '64', 'million_tokens', 'audio'),
+    additionalRate('音频缓存输入', '0.4', 'million_tokens', 'audio'),
+    additionalRate('图像输入', '5', 'million_tokens', 'image'),
+    additionalRate('图像缓存输入', '0.5', 'million_tokens', 'image'),
+  ], '4', '24', '0.4'),
+  multimodalPreset('gpt-realtime-1.5', [
+    additionalRate('音频输入', '32', 'million_tokens', 'audio'),
+    additionalRate('音频输出', '64', 'million_tokens', 'audio'),
+    additionalRate('音频缓存输入', '0.4', 'million_tokens', 'audio'),
+    additionalRate('图像输入', '5', 'million_tokens', 'image'),
+    additionalRate('图像缓存输入', '0.5', 'million_tokens', 'image'),
+  ], '4', '16', '0.4'),
+  multimodalPreset('gpt-realtime-mini', [
+    additionalRate('音频输入', '10', 'million_tokens', 'audio'),
+    additionalRate('音频输出', '20', 'million_tokens', 'audio'),
+    additionalRate('音频缓存输入', '0.3', 'million_tokens', 'audio'),
+    additionalRate('图像输入', '0.8', 'million_tokens', 'image'),
+    additionalRate('图像缓存输入', '0.08', 'million_tokens', 'image'),
+  ], '0.6', '2.4', '0.06'),
+  multimodalPreset('gpt-realtime', [
+    additionalRate('音频输入', '32', 'million_tokens', 'audio'),
+    additionalRate('音频输出', '64', 'million_tokens', 'audio'),
+    additionalRate('音频缓存输入', '0.4', 'million_tokens', 'audio'),
+    additionalRate('图像输入', '5', 'million_tokens', 'image'),
+    additionalRate('图像缓存输入', '0.5', 'million_tokens', 'image'),
+  ], '4', '16', '0.4'),
+  multimodalPreset('gpt-realtime-translate', [additionalRate('音频', '0.034', 'minute', 'audio')]),
+  multimodalPreset('gpt-live-transcribe', [additionalRate('音频', '0.017', 'minute', 'audio')]),
+  multimodalPreset('gpt-realtime-whisper', [additionalRate('音频', '0.017', 'minute', 'audio')]),
+  multimodalPreset('gpt-transcribe', [additionalRate('音频', '0.0045', 'minute', 'audio')]),
+  multimodalPreset('whisper-1', [additionalRate('音频', '0.006', 'minute', 'audio')]),
+  multimodalPreset('gpt-4o-transcribe', [additionalRate('预估音频费用', '0.006', 'minute', 'audio')], '2.5', '10'),
+  multimodalPreset('gpt-4o-mini-transcribe', [additionalRate('预估音频费用', '0.003', 'minute', 'audio')], '1.25', '5'),
+  multimodalPreset('gpt-4o-transcribe-diarize', [additionalRate('预估音频费用', '0.006', 'minute', 'audio')], '2.5', '10'),
+  multimodalPreset('gpt-audio-1.5', [additionalRate('音频输入', '32', 'million_tokens', 'audio'), additionalRate('音频输出', '64', 'million_tokens', 'audio')], '2.5', '10'),
+  multimodalPreset('gpt-audio-mini', [additionalRate('音频输入', '10', 'million_tokens', 'audio'), additionalRate('音频输出', '20', 'million_tokens', 'audio')], '0.6', '2.4'),
+  multimodalPreset('gpt-audio', [additionalRate('音频输入', '32', 'million_tokens', 'audio'), additionalRate('音频输出', '64', 'million_tokens', 'audio')], '2.5', '10'),
+  multimodalPreset('gpt-4o-mini-tts', [additionalRate('音频输出', '12', 'million_tokens', 'audio')], '0.6'),
+  multimodalPreset('tts-1', [additionalRate('文本输入', '15', 'million_characters', 'text')]),
+  multimodalPreset('tts-1-hd', [additionalRate('文本输入', '30', 'million_characters', 'text')]),
   openAiPreset('openai-gpt-6-3-astra', 'GPT-6.3 Astra', ['gpt-6.3-astra'], [
     openAiVariant('standard-short', '标准 · 短上下文', ['8', '40', '0.4', '10', '20']),
     openAiVariant('standard-long', '标准 · 长上下文', ['16', '60', '0.8', '20', '40']),
@@ -242,6 +467,7 @@ export const PROVIDER_MODEL_PRICE_PRESETS: ProviderModelPricePreset[] = [
     openAiVariant('standard-short', '标准 · 短上下文', ['30', '180']),
     openAiVariant('standard-long', '标准 · 长上下文', ['60', '270']),
     openAiVariant('batch-short', 'Batch · 短上下文', ['15', '90']),
+    openAiVariant('flex-short', 'Flex · 短上下文', ['15', '90']),
   ], openAiPricingNote),
   openAiPreset('openai-gpt-5-4', 'GPT-5.4', ['gpt-5.4'], [
     openAiVariant('standard-short', '标准 · 短上下文', ['2.5', '15', '0.25']),
@@ -324,3 +550,6 @@ export const PROVIDER_MODEL_PRICE_PRESETS: ProviderModelPricePreset[] = [
 ]
 
 export const PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT = '2026-12-13'
+
+const astraAudioPreset = PROVIDER_MODEL_PRICE_PRESETS.find(item => item.id === 'openai-gpt-6-3-astra')
+if (astraAudioPreset) astraAudioPreset.additional_rates = [additionalRate('音频理解输入', '8', 'million_tokens', 'audio'), additionalRate('音频理解缓存输入', '0.4', 'million_tokens', 'audio')]

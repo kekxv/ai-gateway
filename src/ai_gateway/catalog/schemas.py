@@ -13,6 +13,7 @@ from pydantic import (
     Field,
     JsonValue,
     StringConstraints,
+    field_validator,
     model_validator,
 )
 
@@ -534,7 +535,55 @@ class UserModelResponse(BaseModel):
     public_price_tiers: list[PublicModelPriceTierResponse]
 
 
-class ProviderModelCreate(BaseModel):
+class AdditionalModelRate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: CatalogName
+    unit: Literal["million_tokens", "minute", "million_characters", "call", "image"]
+    modality: Literal["text", "audio", "image", "general"] = "general"
+    mode: Literal["standard", "fast", "ultrafast", "batch", "flex", "standby"] = "standard"
+    price: Price
+
+
+class ProviderPricingRules(BaseModel):
+    short_context_max_tokens: int | None = Field(default=None, ge=1)
+    peak_start_hour: int | None = Field(default=None, ge=0, le=23)
+    peak_end_hour: int | None = Field(default=None, ge=0, le=23)
+    pricing_timezone: str = "Asia/Shanghai"
+    additional_rates: list[dict[str, str]] | None = None
+
+    @field_validator("pricing_timezone")
+    @classmethod
+    def validate_pricing_timezone(cls, value: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("Invalid pricing timezone") from exc
+        return value
+
+    @field_validator("additional_rates")
+    @classmethod
+    def validate_additional_rates(
+        cls, value: list[dict[str, str]] | None
+    ) -> list[dict[str, str]] | None:
+        if value is None:
+            return None
+        return [AdditionalModelRate.model_validate(rate).model_dump(mode="json") for rate in value]
+
+    @model_validator(mode="after")
+    def validate_peak_schedule(self) -> ProviderPricingRules:
+        if isinstance(self, ProviderModelCreate) and (
+            (self.peak_start_hour is None) != (self.peak_end_hour is None)
+        ):
+            raise ValueError("Both peak hours must be configured together")
+        if self.peak_start_hour is not None and self.peak_start_hour == self.peak_end_hour:
+            raise ValueError("Peak start and end hours must differ")
+        return self
+
+
+class ProviderModelCreate(ProviderPricingRules):
     model_config = ConfigDict(extra="forbid")
 
     upstream_name: CatalogName
@@ -545,6 +594,18 @@ class ProviderModelCreate(BaseModel):
     pi_max_tokens: int | None = Field(default=None, ge=1)
     pi_reasoning: bool | None = None
     pricing_multiplier: PriceMultiplier = Decimal("1.00")
+    long_context_peak_input_price_per_million: Price | None = None
+    long_context_peak_output_price_per_million: Price | None = None
+    long_context_peak_cache_read_price_per_million: Price | None = None
+    long_context_peak_cache_write_price_per_million: Price | None = None
+    long_context_peak_cache_write_30m_price_per_million: Price | None = None
+    long_context_peak_cache_write_12h_price_per_million: Price | None = None
+    long_context_off_peak_input_price_per_million: Price | None = None
+    long_context_off_peak_output_price_per_million: Price | None = None
+    long_context_off_peak_cache_read_price_per_million: Price | None = None
+    long_context_off_peak_cache_write_price_per_million: Price | None = None
+    long_context_off_peak_cache_write_30m_price_per_million: Price | None = None
+    long_context_off_peak_cache_write_12h_price_per_million: Price | None = None
     long_context_input_price_per_million: Price | None = None
     long_context_output_price_per_million: Price | None = None
     long_context_cache_read_price_per_million: Price | None = None
@@ -577,7 +638,7 @@ class ProviderModelCreate(BaseModel):
         return self
 
 
-class ProviderModelUpdate(BaseModel):
+class ProviderModelUpdate(ProviderPricingRules):
     model_config = ConfigDict(extra="forbid")
 
     display_name: CatalogName | None = None
@@ -587,6 +648,18 @@ class ProviderModelUpdate(BaseModel):
     pi_max_tokens: int | None = Field(default=None, ge=1)
     pi_reasoning: bool | None = None
     pricing_multiplier: PriceMultiplier | None = None
+    long_context_peak_input_price_per_million: Price | None = None
+    long_context_peak_output_price_per_million: Price | None = None
+    long_context_peak_cache_read_price_per_million: Price | None = None
+    long_context_peak_cache_write_price_per_million: Price | None = None
+    long_context_peak_cache_write_30m_price_per_million: Price | None = None
+    long_context_peak_cache_write_12h_price_per_million: Price | None = None
+    long_context_off_peak_input_price_per_million: Price | None = None
+    long_context_off_peak_output_price_per_million: Price | None = None
+    long_context_off_peak_cache_read_price_per_million: Price | None = None
+    long_context_off_peak_cache_write_price_per_million: Price | None = None
+    long_context_off_peak_cache_write_30m_price_per_million: Price | None = None
+    long_context_off_peak_cache_write_12h_price_per_million: Price | None = None
     long_context_input_price_per_million: Price | None = None
     long_context_output_price_per_million: Price | None = None
     long_context_cache_read_price_per_million: Price | None = None

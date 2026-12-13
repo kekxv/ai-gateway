@@ -442,3 +442,41 @@ async def test_provider_model_public_create_validates_name_and_prices(
         f"/admin/provider-models/{created.json()['id']}/public-model", json=payload
     )
     assert response.status_code == 422
+
+
+async def test_pricing_rules_and_extra_units_round_trip(admin_client: AsyncClient):
+    pid = await provider(admin_client, "rules")
+    created = await admin_client.post(
+        f"/admin/providers/{pid}/models",
+        json={
+            "upstream_name": "speech",
+            "short_context_max_tokens": 272000,
+            "peak_start_hour": 22,
+            "peak_end_hour": 6,
+            "pricing_timezone": "UTC",
+            "long_context_peak_input_price_per_million": "1.23456789",
+            "additional_rates": [
+                {"label": "audio", "price": "0.0045", "unit": "minute", "modality": "audio"}
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    mid = created.json()["id"]
+    changed = await admin_client.patch(
+        f"/admin/provider-models/{mid}", json={"peak_start_hour": 21}
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["peak_end_hour"] == 6
+    rejected = await admin_client.patch(
+        f"/admin/provider-models/{mid}", json={"peak_end_hour": None}
+    )
+    assert rejected.status_code == 422, rejected.text
+    exported = await admin_client.get("/admin/configuration/export")
+    assert exported.status_code == 200
+    imported = await admin_client.post("/admin/configuration/import", json=exported.json())
+    assert imported.status_code == 200, imported.text
+    actual = (await admin_client.get(f"/admin/providers/{pid}/models")).json()[0]
+    assert actual["short_context_max_tokens"] == 272000
+    assert Decimal(actual["long_context_peak_input_price_per_million"]) == Decimal("1.23456789")
+    assert actual["additional_rates"][0]["unit"] == "minute"
+    assert actual["additional_rates"][0]["price"] == "0.0045"

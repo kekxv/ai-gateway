@@ -32,6 +32,8 @@ const periodMetrics = [
   ...metrics.map(([key, field, label]) => ({ key: `peak-${key}`, field: `peak_${field}` as const, label, period: 'peak', title: '高峰' })),
   ...metrics.map(([key, field, label]) => ({ key: `off-peak-${key}`, field: `off_peak_${field}` as const, label, period: 'off_peak', title: '低峰' })),
   ...metrics.map(([key, field, label]) => ({ key: `long-${key}`, field: `long_context_${field}` as const, label, period: 'long', title: '长上下文' })),
+  ...metrics.map(([key, field, label]) => ({ key: `long-peak-${key}`, field: `long_context_peak_${field}` as const, label, period: 'long-peak', title: '长上下文高峰' })),
+  ...metrics.map(([key, field, label]) => ({ key: `long-off-peak-${key}`, field: `long_context_off_peak_${field}` as const, label, period: 'long-off-peak', title: '长上下文低峰' })),
 ]
 const providers = ref<ProviderResponse[]>([])
 const providerModels = ref<ProviderModel[]>([])
@@ -118,17 +120,32 @@ const costGroups = computed(() => (['money', 'points'] as const).flatMap(unit =>
     longOutput: effectiveRange(models, 'long_context_output_price_per_million'),
   }]
 }))
-function chartPriceField(baseField: string): keyof ProviderModel {
-  if (chartContext.value === 'long') return `long_context_${baseField}` as keyof ProviderModel
-  if (chartPeriod.value === 'peak') return `peak_${baseField}` as keyof ProviderModel
-  if (chartPeriod.value === 'off_peak') return `off_peak_${baseField}` as keyof ProviderModel
-  return baseField as keyof ProviderModel
+const additionalGroups = computed(() => {
+  const groups = new Map<string, { label: string; rows: { model: ProviderModel; price: string }[] }>()
+  for (const model of selectedModels.value) for (const rate of model.additional_rates ?? []) {
+    const key = JSON.stringify([model.pricing_unit, rate.unit, rate.modality, rate.mode, rate.label])
+    const unit = { million_tokens: '百万 Token', minute: '分钟', million_characters: '百万字符', call: '次调用', image: '张图像' }[rate.unit]
+    const group = groups.get(key) ?? { label: `${unitLabel(model.pricing_unit)} / ${unit} · ${rate.modality} · ${rate.mode} · ${rate.label}`, rows: [] }
+    const multiplier = providerById.value.get(model.provider_id)?.cost_multiplier ?? 1
+    group.rows.push({ model, price: normalize(multiplyDecimals(rate.price, String(multiplier), String(model.pricing_multiplier))) })
+    groups.set(key, group)
+  }
+  return [...groups.entries()].map(([key, group]) => ({ key, ...group }))
+})
+function chartPrice(model: ProviderModel, baseField: string): string | null {
+  const period = chartPeriod.value === 'standard' ? '' : `${chartPeriod.value}_`
+  const prefixes = chartContext.value === 'long' ? [`long_context_${period}`, 'long_context_', period, ''] : [period, '']
+  for (const prefix of prefixes) {
+    const value = effectivePrice(model, `${prefix}${baseField}` as keyof ProviderModel)
+    if (value !== null) return value
+  }
+  return null
 }
 function chartOption(models: ProviderModel[]): EChartsOption {
   const compared = models.map(model => ({
     label: `${model.upstream_name} · ${providerName(model)}`,
-    input: effectivePrice(model, chartPriceField('input_price_per_million')),
-    output: effectivePrice(model, chartPriceField('output_price_per_million')),
+    input: chartPrice(model, 'input_price_per_million'),
+    output: chartPrice(model, 'output_price_per_million'),
   }))
   return {
     aria: { enabled: true, decal: { show: true } },
@@ -219,7 +236,7 @@ onBeforeUnmount(() => { generation += 1; controller?.abort() })
           <div class="chart-controls" :aria-label="`${group.label}图表设置`">
             <ElRadioGroup v-model="chartType" size="small" aria-label="价格图表类型" data-test="price-chart-type"><ElRadioButton value="bar">柱状图</ElRadioButton><ElRadioButton value="line">折线图</ElRadioButton></ElRadioGroup>
             <ElRadioGroup v-model="chartContext" size="small" aria-label="上下文价格档位" data-test="price-chart-context"><ElRadioButton value="short">短上下文</ElRadioButton><ElRadioButton value="long">长上下文</ElRadioButton></ElRadioGroup>
-            <ElRadioGroup v-if="chartContext === 'short'" v-model="chartPeriod" size="small" aria-label="价格时段" data-test="price-chart-period"><ElRadioButton value="standard">标准</ElRadioButton><ElRadioButton value="peak">高峰</ElRadioButton><ElRadioButton value="off_peak">低峰</ElRadioButton></ElRadioGroup>
+            <ElRadioGroup v-model="chartPeriod" size="small" aria-label="价格时段" data-test="price-chart-period"><ElRadioButton value="standard">标准</ElRadioButton><ElRadioButton value="peak">高峰</ElRadioButton><ElRadioButton value="off_peak">低峰</ElRadioButton></ElRadioGroup>
           </div>
           <VChart class="price-chart" :option="chartOption(group.models)" autoresize aria-label="供应商模型价格图表" />
           <div class="table-wrap" tabindex="0" :aria-label="`${group.label}价格比较表，可横向滚动`">
@@ -229,6 +246,7 @@ onBeforeUnmount(() => { generation += 1; controller?.abort() })
             </table>
           </div>
         </div>
+        <div v-for="group in additionalGroups" :key="group.key" class="cost-group" data-test="additional-rate-comparison"><div class="table-heading"><h3>{{ group.label }}</h3></div><div class="table-wrap" tabindex="0" :aria-label="group.label"><table><thead><tr><th scope="col">供应商 / 上游模型</th><th scope="col">综合倍率后单价</th></tr></thead><tbody><tr v-for="row in group.rows" :key="row.model.id"><th scope="row">{{ providerName(row.model) }} / {{ row.model.upstream_name }}</th><td>{{ row.price }}</td></tr></tbody></table></div></div>
         <ElEmpty v-if="!loading && !selectedModels.length" description="选择供应商模型开始对比" />
         <p v-if="selectedModels.length" class="comparison-note">有效价格 = 原始费率 × 供应商倍率 × 供应商模型倍率；0 表示免费，“未配置”表示暂无报价。长上下文费率按供应商阈值使用，峰/低峰时段以对应上游约定为准。</p>
       </section>

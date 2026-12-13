@@ -15,10 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ai_gateway.auth.api_key import ApiKeyPrincipal, model_provider_scope_condition
-from ai_gateway.catalog.schemas import ResolvedModel
+from ai_gateway.catalog.schemas import ProviderModelCreate, ResolvedModel
 from ai_gateway.core.config import Settings
 from ai_gateway.core.enums import ApiKeyScope, Protocol, RouteRuntimeState
-from ai_gateway.db.models import Model, ModelRoute, Provider, ProviderProtocol
+from ai_gateway.db.models import Model, ModelRoute, Provider, ProviderModel, ProviderProtocol
 from ai_gateway.routing.sessions import MutationSessionFactory, mutation_session_factory_for
 from ai_gateway.routing.types import NoRouteAvailable, RouteCandidate
 
@@ -515,12 +515,18 @@ def _candidate_query(
             Provider.credential_encrypted.label("provider_credential_encrypted"),
             Provider.proxy_config_encrypted.label("provider_proxy_config_encrypted"),
             Provider.cost_multiplier.label("provider_cost_multiplier"),
+            ProviderModel.id.label("provider_model_pricing_id"),
+            *[
+                getattr(ProviderModel, field).label(f"pricing_{field}")
+                for field in ProviderModelCreate.model_fields
+            ],
             Provider.public_multiplier.label("provider_public_multiplier"),
             ProviderProtocol.extra_headers_encrypted,
         )
         .select_from(ModelRoute)
         .join(Model, Model.id == ModelRoute.model_id)
         .join(Provider, Provider.id == ModelRoute.provider_id)
+        .outerjoin(ProviderModel, ProviderModel.id == ModelRoute.provider_model_id)
         .join(ProviderProtocol, ProviderProtocol.provider_id == ModelRoute.provider_id)
         .where(
             _base_conditions(ModelRoute, Model, Provider, ProviderProtocol, model_ids),
@@ -588,6 +594,13 @@ def _candidate_from_row(row: Any) -> RouteCandidate:
         weight=cast(int, row["weight"]),
         provider_public_multiplier=Decimal(str(row["provider_public_multiplier"])),
         provider_cost_multiplier=Decimal(str(row["provider_cost_multiplier"])),
+        provider_model_pricing=(
+            ProviderModelCreate.model_validate(
+                {field: row[f"pricing_{field}"] for field in ProviderModelCreate.model_fields}
+            )
+            if row.get("provider_model_pricing_id") is not None
+            else None
+        ),
         runtime_state=RouteRuntimeState(row["runtime_state"]),
         disabled_until=cast(datetime | None, row["disabled_until"]),
         provider_credential_encrypted=cast(bytes, row["provider_credential_encrypted"]),

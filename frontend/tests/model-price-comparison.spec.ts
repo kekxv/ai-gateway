@@ -116,6 +116,20 @@ describe('供应商模型成本对比', () => {
     wrapper.unmount()
   })
 
+  it('附加报价按单位独立分组，并应用综合倍率', async () => {
+    server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([{ ...internal, additional_rates: [
+      { label: '音频', unit: 'minute', modality: 'audio', mode: 'standard', price: '0.01' },
+      { label: '文本', unit: 'million_characters', modality: 'text', mode: 'standard', price: '15' },
+    ] }])))
+    const wrapper = await open()
+    const groups = wrapper.findAll('[data-test="additional-rate-comparison"]')
+    expect(groups).toHaveLength(2)
+    expect(groups[0]?.text()).toContain('分钟')
+    expect(groups[0]?.text()).toContain('0.135')
+    expect(groups[1]?.text()).toContain('百万字符')
+    wrapper.unmount()
+  })
+
   it('搜索同时匹配供应商、上游名称和内部名称，并与供应商/单位/价格筛选组合', async () => {
     const wrapper = await open()
     await wrapper.get('[data-test="comparison-search"]').setValue('  内部聊天  ')

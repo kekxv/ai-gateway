@@ -643,6 +643,8 @@ class GatewayService:
                         cost=None,
                         cost_amount=None,
                         provider=prefetched_provider,
+                        pricing_at=reservation.pricing_at,
+                        **_provider_pricing_kwargs(attempt_response.route),
                     )
                     await self._persist_recovery(
                         reservation,
@@ -759,7 +761,9 @@ class GatewayService:
                 usage=usage_result.usage,
                 cost=None,
                 cost_amount=None,
+                pricing_at=reservation.pricing_at,
                 provider=provider,
+                **_provider_pricing_kwargs(route),
             )
             await self._persist_recovery(
                 reservation,
@@ -778,6 +782,7 @@ class GatewayService:
                 usage=usage_result.usage,
                 usage_source=usage_result.usage_source,
                 provider=provider,
+                **_provider_pricing_kwargs(route),
             )
             settled = True
             settled_cost = settlement.actual_cost
@@ -1001,7 +1006,9 @@ class GatewayService:
                 usage=usage_result.usage,
                 cost=None,
                 cost_amount=None,
+                pricing_at=reservation.pricing_at,
                 provider=provider,
+                **_provider_pricing_kwargs(route),
             )
             await self._persist_recovery(
                 reservation,
@@ -1020,6 +1027,7 @@ class GatewayService:
                 usage=usage_result.usage,
                 usage_source=usage_result.usage_source,
                 provider=provider,
+                **_provider_pricing_kwargs(route),
             )
             settlement_cost = settlement.actual_cost
             settlement_cost_amount = settlement.cost_amount
@@ -1158,6 +1166,7 @@ class GatewayService:
                         usage=pending_usage_result.usage,
                         usage_source=pending_usage_result.usage_source,
                         provider=provider,
+                        **_provider_pricing_kwargs(final_route),
                     )
                     cleanup_cost = recovered.actual_cost
                     cleanup_cost_amount = recovered.cost_amount
@@ -1546,6 +1555,12 @@ class GatewayService:
             _log_cleanup_failure("reservation_recovery_update", exc)
 
 
+def _provider_pricing_kwargs(route: RouteCandidate | None) -> dict[str, Any]:
+    if route is None or route.provider_model_pricing is None:
+        return {}
+    return {"provider_model": route.provider_model_pricing}
+
+
 class _StreamLifecycle:
     def __init__(
         self,
@@ -1616,6 +1631,8 @@ class _StreamLifecycle:
             cost=None,
             cost_amount=None,
             provider=self._provider,
+            pricing_at=self._reservation.pricing_at,
+            **_provider_pricing_kwargs(self._route),
         )
         await self._service._persist_recovery(
             self._reservation,

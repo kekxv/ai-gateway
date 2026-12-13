@@ -155,6 +155,43 @@ describe('供应商模型内部配置', () => {
     wrapper.unmount()
   })
 
+  it.each([
+    ['gpt-5.5-cyber-preview', '12.5', ''],
+    ['gpt-6-astra-law', '10', ''],
+    ['gpt-5.3-codex', '1.75', ''],
+    ['text-embedding-3-small', '0.02', ''],
+    ['gpt-6.3-astra-2026-12-01', '8', '10'],
+  ])('专用型号和日期版本 %s 使用各自报价', async (modelName, input, cache30m) => {
+    server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([{ ...internalModel, upstream_name: modelName }])))
+    const wrapper = await open()
+    await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
+    await wrapper.get('[data-test="auto-match-provider-price"]').trigger('click')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-input_price_per_million"]')?.value).toBe(input)
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_write_30m_price_per_million"]')?.value ?? '').toBe(cache30m)
+    wrapper.unmount()
+  })
+
+  it('未知型号后缀不沿用基础型号报价', async () => {
+    server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([{ ...internalModel, upstream_name: 'gpt-5.5-unknown-product' }])))
+    const wrapper = await open()
+    expect(wrapper.find('[data-test="quick-match-provider-price-71"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('按分钟的报价不会伪装成 Token 价，并能保存和显示', async () => {
+    let body: Record<string, unknown> | undefined
+    server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([{ ...internalModel, upstream_name: 'gpt-transcribe' }])), http.patch('/admin/provider-models/71', async ({ request }) => {
+      body = await request.json() as Record<string, unknown>
+      return HttpResponse.json({ ...internalModel, ...body })
+    }))
+    const wrapper = await open()
+    await wrapper.get('[data-test="quick-match-provider-price-71"]').trigger('click')
+    await flushPromises()
+    expect(body).toMatchObject({ input_price_per_million: null, output_price_per_million: null, additional_rates: [{ label: '音频', price: '0.0045', unit: 'minute', modality: 'audio', mode: 'standard' }] })
+    expect(wrapper.text()).toContain('分钟')
+    wrapper.unmount()
+  })
+
   it('在弹窗中多选模型类型并只向内部模型接口提交内部配置', async () => {
     let body: Record<string, unknown> | undefined
     server.use(http.patch('/admin/provider-models/71', async ({ request }) => {

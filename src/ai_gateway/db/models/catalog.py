@@ -168,6 +168,50 @@ class ProviderModel(Base):
         server_default=text("1.00"),
         nullable=False,
     )
+    short_context_max_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    peak_start_hour: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    peak_end_hour: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pricing_timezone: Mapped[str] = mapped_column(
+        String(64), default="Asia/Shanghai", server_default="Asia/Shanghai"
+    )
+    additional_rates: Mapped[list[dict[str, str]] | None] = mapped_column(JSON, nullable=True)
+    long_context_peak_input_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_peak_output_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_peak_cache_read_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_peak_cache_write_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_peak_cache_write_30m_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_peak_cache_write_12h_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_off_peak_input_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_off_peak_output_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_off_peak_cache_read_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_off_peak_cache_write_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_off_peak_cache_write_30m_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+    long_context_off_peak_cache_write_12h_price_per_million: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8), nullable=True
+    )
+
     long_context_input_price_per_million: Mapped[Decimal | None] = mapped_column(
         Numeric(20, 8), nullable=True
     )

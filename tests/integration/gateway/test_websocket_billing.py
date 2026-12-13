@@ -592,3 +592,42 @@ async def test_websocket_pins_time_prices_across_rule_boundary(
     await cycle.finalize()
     assert sum(item["cost"] for item in billing.settlements) == Decimal("2.00000000")
     assert billing.reservations[0]["pricing_at"] == datetime(2026, 8, 17, 1, 0, tzinfo=UTC)
+
+
+async def test_supplier_context_prices_apply_per_response_with_both_multipliers():
+    from ai_gateway.catalog.schemas import ProviderModelCreate
+    from ai_gateway.db.models import Provider
+
+    billing = FakeBilling()
+    usage = WebSocketUsage(Protocol.OPENAI)
+    provider = Provider(cost_multiplier=Decimal("0.5"), public_multiplier=Decimal("1"))
+    cycle = WebSocketBillingCycle(
+        billing=billing,
+        user_id=7,
+        model=PricedModel(),
+        billing_key="supplier-prices",
+        usage=usage,
+        max_output_tokens=8,
+        provider=provider,
+        provider_model=ProviderModelCreate(
+            upstream_name="native",
+            pricing_multiplier=Decimal("2"),
+            input_price_per_million=Decimal("2"),
+            output_price_per_million=Decimal("4"),
+            short_context_max_tokens=100,
+            long_context_input_price_per_million=Decimal("20"),
+            long_context_output_price_per_million=Decimal("40"),
+        ),
+    )
+    await cycle.reserve_initial(estimated_input_tokens=1)
+    # Each response is short, even though their combined input exceeds 100 tokens.
+    for identity in ("first", "second"):
+        usage.observe_upstream(
+            '{"type":"response.done","response":{"id":"'
+            + identity
+            + '","usage":{"input_tokens":60,"output_tokens":10}}}'
+        )
+    await cycle.finalize()
+    assert billing.settlements[-1]["cost_amount"] == Decimal("0.00032000")
+    assert cycle.incurred_cost_amount == Decimal("0.00032000")
+    assert billing.recovery_updates[-1]["recovery"].cost_amount == Decimal("0.00032000")
