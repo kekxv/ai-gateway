@@ -38,6 +38,7 @@ const formOpen = ref(false)
 const search = ref('')
 const viewStyle = ref<'list' | 'card'>(localStorage.getItem('gateway.provider-models.view') === 'card' ? 'card' : 'list')
 const selectedPresetId = ref('')
+const selectedPriceVariantId = ref('')
 function saveViewStyle(value: 'list' | 'card'): void {
   viewStyle.value = value
   localStorage.setItem('gateway.provider-models.view', value)
@@ -76,29 +77,43 @@ const allPriceFieldKeys = [
   ...periodPriceFields.map(([key]) => `off_peak_${key}` as const),
 ]
 const matchingPreset = computed(() => findPricePreset(editing.value?.upstream_name ?? draft.value.upstream_name))
+const selectedPreset = computed(() => PROVIDER_MODEL_PRICE_PRESETS.find(item => item.id === selectedPresetId.value))
+const selectedPriceVariants = computed(() => selectedPreset.value?.variants ?? [])
+watch(selectedPresetId, id => {
+  const item = PROVIDER_MODEL_PRICE_PRESETS.find(value => value.id === id)
+  const defaultVariant = item?.variants?.find(variant => variant.id === 'standard-short' || variant.id === 'standard')
+    ?? item?.variants?.[0]
+  selectedPriceVariantId.value = defaultVariant?.id ?? ''
+})
 function normalizeModelName(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 }
 function findPricePreset(value: string): ProviderModelPricePreset | undefined {
   const modelName = normalizeModelName(value)
   if (!modelName) return undefined
-  return PROVIDER_MODEL_PRICE_PRESETS.find(item => item.aliases.some(alias => {
-    const normalizedAlias = normalizeModelName(alias)
-    return modelName === normalizedAlias || modelName.startsWith(`${normalizedAlias}-`)
-  }))
+  return PROVIDER_MODEL_PRICE_PRESETS.flatMap(item => item.aliases.map(alias => ({
+    item, alias: normalizeModelName(alias),
+  })))
+    .filter(({ alias }) => modelName === alias || modelName.startsWith(`${alias}-`))
+    .sort((left, right) => right.alias.length - left.alias.length)[0]?.item
 }
-function applyPricePreset(item: ProviderModelPricePreset): void {
-  for (const key of allPriceFieldKeys) draft.value[key] = item[key]
+function applyPricePreset(item: ProviderModelPricePreset, variantId = selectedPriceVariantId.value): void {
+  const variant = item.variants?.find(value => value.id === variantId)
+  const values = variant?.prices ?? item
+  for (const key of allPriceFieldKeys) draft.value[key] = values[key]
   draft.value.pricing_unit = 'money'
   selectedPresetId.value = item.id
+  selectedPriceVariantId.value = variant?.id ?? ''
 }
 function applyMatchingPreset(): void {
   const matched = matchingPreset.value
-  if (matched) applyPricePreset(matched)
+  if (!matched) return
+  const standard = matched.variants?.find(variant => variant.id === 'standard-short' || variant.id === 'standard')
+    ?? matched.variants?.[0]
+  applyPricePreset(matched, standard?.id)
 }
 function applySelectedPreset(): void {
-  const selected = PROVIDER_MODEL_PRICE_PRESETS.find(item => item.id === selectedPresetId.value)
-  if (selected) applyPricePreset(selected)
+  if (selectedPreset.value) applyPricePreset(selectedPreset.value)
 }
 function effectivePrice(value: string | null, multiplier: string | number): string {
   return value == null ? '未配置' : multiplyDecimals(value, String(multiplier)).replace(/0+$/, '').replace(/\.$/, '') || '0'
@@ -323,7 +338,7 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
         <fieldset class="type-picker" :disabled="saving"><legend>模型类型 <small>可多选</small></legend><div class="type-options"><button v-for="option in modelTypeOptions" :key="option.value" type="button" :aria-pressed="draft.model_types?.includes(option.value) ?? false" :data-test="`model-type-${option.value}`" @click="draft.model_types = (draft.model_types ?? []).includes(option.value) ? (draft.model_types ?? []).filter(type => type !== option.value) : [...(draft.model_types ?? []), option.value]"><span class="type-check">✓</span>{{ option.label }}</button></div></fieldset>
         <div class="basic-grid"><label>上下文窗口<ElInputNumber v-model="draft.pi_context_window" :min="1" :disabled="saving" controls-position="right" /></label><label>最大输出 Token<ElInputNumber v-model="draft.pi_max_tokens" :min="1" :disabled="saving" controls-position="right" /></label><label>推理能力<select v-model="draft.pi_reasoning" :disabled="saving"><option :value="null">未指定</option><option :value="true">支持推理</option><option :value="false">不支持推理</option></select></label></div></section>
         <section class="editor-section"><div class="editor-section-heading"><span>02</span><div><h3>内部费率</h3><p>每百万 Token；留空表示未配置，0 表示免费</p></div><select v-model="draft.pricing_unit" :disabled="saving" data-test="internal-pricing-unit"><option value="money">货币</option><option value="points">积分</option></select></div>
-        <div class="preset-panel"><div><span class="preset-kicker">PRICE PRESETS · {{ PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT }}</span><strong>{{ matchingPreset ? `识别到 ${matchingPreset.provider} ${matchingPreset.model}` : '匹配厂商公开参考价' }}</strong><p v-if="matchingPreset?.note">{{ matchingPreset.note }}</p><p>公开标价仅作起始参考；价格单位为 USD / 百万 Token，实际供应商折扣请手动调整。</p></div><div class="preset-controls"><select v-model="selectedPresetId" data-test="provider-price-preset"><option value="">选择价格预设…</option><optgroup v-for="brand in [...new Set(PROVIDER_MODEL_PRICE_PRESETS.map(item => item.provider))]" :key="brand" :label="brand"><option v-for="item in PROVIDER_MODEL_PRICE_PRESETS.filter(value => value.provider === brand)" :key="item.id" :value="item.id">{{ item.model }}</option></optgroup></select><ElButton size="small" :disabled="!matchingPreset" data-test="auto-match-provider-price" @click="applyMatchingPreset">自动匹配</ElButton><ElButton size="small" type="primary" plain :disabled="!selectedPresetId" data-test="apply-provider-price-preset" @click="applySelectedPreset">应用预设</ElButton></div><a v-if="selectedPresetId" :href="PROVIDER_MODEL_PRICE_PRESETS.find(item => item.id === selectedPresetId)?.source" target="_blank" rel="noopener noreferrer">查看价格来源 ↗</a></div>
+        <div class="preset-panel"><div><span class="preset-kicker">PRICE PRESETS · {{ PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT }}</span><strong>{{ matchingPreset ? `识别到 ${matchingPreset.provider} ${matchingPreset.model}` : '匹配厂商公开参考价' }}</strong><p v-if="matchingPreset?.note">{{ matchingPreset.note }}</p><p>价格为 USD / 百万 Token；自动匹配默认采用标准短上下文价。可选择不同服务模式和上下文档位后应用，实际供应商折扣请手动调整。</p></div><div class="preset-controls"><select v-model="selectedPresetId" data-test="provider-price-preset"><option value="">选择价格预设…</option><optgroup v-for="brand in [...new Set(PROVIDER_MODEL_PRICE_PRESETS.map(item => item.provider))]" :key="brand" :label="brand"><option v-for="item in PROVIDER_MODEL_PRICE_PRESETS.filter(value => value.provider === brand)" :key="item.id" :value="item.id">{{ item.model }}</option></optgroup></select><select v-if="selectedPriceVariants.length" v-model="selectedPriceVariantId" data-test="provider-price-variant"><option v-for="variant in selectedPriceVariants" :key="variant.id" :value="variant.id">{{ variant.label }}</option></select><ElButton size="small" :disabled="!matchingPreset" data-test="auto-match-provider-price" @click="applyMatchingPreset">自动匹配</ElButton><ElButton size="small" type="primary" plain :disabled="!selectedPresetId" data-test="apply-provider-price-preset" @click="applySelectedPreset">应用预设</ElButton></div><a v-if="selectedPresetId" :href="selectedPreset?.source" target="_blank" rel="noopener noreferrer">查看价格来源 ↗</a></div>
         <div class="rate-period"><div class="rate-period-heading"><strong>标准费率</strong><span>USD / 百万 Token</span></div><div class="price-grid"><label v-for="[key, title] in periodPriceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[key]" :data-test="`internal-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></div>
         <div class="rate-period peak"><div class="rate-period-heading"><strong>高峰费率</strong><span>高峰时段由上游定义</span></div><div class="price-grid"><label v-for="[key, title] in periodPriceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[`peak_${key}`]" :data-test="`internal-peak-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></div>
         <div class="rate-period off-peak"><div class="rate-period-heading"><strong>低峰费率</strong><span>低峰时段由上游定义</span></div><div class="price-grid"><label v-for="[key, title] in periodPriceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[`off_peak_${key}`]" :data-test="`internal-off-peak-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></div>

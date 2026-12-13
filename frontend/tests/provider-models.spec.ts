@@ -99,16 +99,48 @@ describe('供应商模型内部配置', () => {
     wrapper.unmount()
   })
 
-  it('自动匹配 GPT-6.3 Astra 的官方 API 价格预设', async () => {
+  it.each([
+    ['gpt-6-astra', '10', '50', '1', '12.5', '25'],
+    ['gpt-6-sol', '2', '10', '0.2', '2.5', '5'],
+    ['gpt-6-luna', '0.1', '0.5', '0.01', '0.125', '0.25'],
+    ['gpt-6.1-sol', '2', '10', '0.1', '2.5', '5'],
+    ['gpt-6.1-terra', '1', '5', '0.05', '1.25', '2.5'],
+    ['gpt-6.2-astra', '8', '40', '0.4', '10', '20'],
+    ['gpt-6.2-sol', '2', '10', '0.1', '2.5', '5'],
+    ['gpt-6.3-astra', '8', '40', '0.4', '10', '20'],
+    ['gpt-5.6-sol', '5', '30', '0.5', '6.25', '12.5'],
+    ['gpt-5.6-terra', '2', '12', '0.2', '2.5', '5'],
+    ['gpt-5.6-luna', '0.2', '1.2', '0.02', '0.25', '0.5'],
+    ['gpt-5.4-mini', '0.75', '4.5', '0.075', '', ''],
+    ['gpt-5.5-pro', '30', '180', '', '', ''],
+  ])('自动匹配 OpenAI 预设：%s', async (modelName, input, output, cacheRead, cacheWrite30m, cacheWrite12h) => {
+    server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([
+      { ...internalModel, upstream_name: modelName },
+    ])))
+    const wrapper = await open()
+    await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
+    await wrapper.get('[data-test="auto-match-provider-price"]').trigger('click')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-input_price_per_million"]')?.value).toBe(input)
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-output_price_per_million"]')?.value).toBe(output)
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_read_price_per_million"]')?.value ?? '').toBe(cacheRead)
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_write_30m_price_per_million"]')?.value ?? '').toBe(cacheWrite30m)
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_write_12h_price_per_million"]')?.value ?? '').toBe(cacheWrite12h)
+    wrapper.unmount()
+  })
+
+  it('选择 GPT-6.3 快速长上下文费率时应用该模式和缓存时长价格', async () => {
     server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([
       { ...internalModel, upstream_name: 'gpt-6.3-astra' },
     ])))
     const wrapper = await open()
     await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
-    await wrapper.get('[data-test="auto-match-provider-price"]').trigger('click')
-    expect(document.querySelector<HTMLInputElement>('[data-test="internal-input_price_per_million"]')?.value).toBe('8')
-    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_read_price_per_million"]')?.value).toBe('0.4')
-    expect(document.querySelector<HTMLInputElement>('[data-test="internal-output_price_per_million"]')?.value).toBe('40')
+    await wrapper.get('[data-test="provider-price-variant"]').setValue('fast-long')
+    await wrapper.get('[data-test="apply-provider-price-preset"]').trigger('click')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-input_price_per_million"]')?.value).toBe('32')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-output_price_per_million"]')?.value).toBe('120')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_read_price_per_million"]')?.value).toBe('1.6')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_write_30m_price_per_million"]')?.value).toBe('40')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_write_12h_price_per_million"]')?.value).toBe('80')
     wrapper.unmount()
   })
 
