@@ -18,6 +18,11 @@ const metrics = [
   ['cacheWrite30m', 'cache_write_30m_price_per_million', '30 分钟缓存写入'],
   ['cacheWrite12h', 'cache_write_12h_price_per_million', '12 小时缓存写入'],
 ] as const
+const periodMetrics = [
+  ...metrics.map(([key, field, label]) => ({ key, field, label, period: 'standard', title: '标准' })),
+  ...metrics.map(([key, field, label]) => ({ key: `peak-${key}`, field: `peak_${field}` as const, label, period: 'peak', title: '高峰' })),
+  ...metrics.map(([key, field, label]) => ({ key: `off-peak-${key}`, field: `off_peak_${field}` as const, label, period: 'off_peak', title: '低峰' })),
+]
 const providers = ref<ProviderResponse[]>([])
 const providerModels = ref<ProviderModel[]>([])
 const selectedIds = ref<number[]>([])
@@ -42,7 +47,17 @@ function unitLabel(unit: ProviderModel['pricing_unit']): string { return unit ==
 function normalize(value: string): string {
   return multiplyDecimals(value).replace(/0+$/, '').replace(/\.$/, '') || '0'
 }
-function price(value: string | null): string { return value == null ? '未配置' : normalize(value) }
+function effectivePrice(model: ProviderModel, field: keyof ProviderModel): string | null {
+  const value = model[field]
+  return typeof value === 'string' ? multiplyDecimals(value, String(model.pricing_multiplier)) : null
+}
+function price(model: ProviderModel, field: keyof ProviderModel): string {
+  const value = effectivePrice(model, field)
+  return value == null ? '未配置' : normalize(value)
+}
+function effectiveRange(models: ProviderModel[], field: keyof ProviderModel): string {
+  return priceRange(models.flatMap(model => { const value = effectivePrice(model, field); return value == null ? [] : [value] }))
+}
 function priceRange(values: string[]): string {
   if (!values.length) return '未配置'
   const sorted = values.map(value => multiplyDecimals(value)).sort((a, b) => {
@@ -74,8 +89,12 @@ const costGroups = computed(() => (['money', 'points'] as const).flatMap(unit =>
   const models = selectedModels.value.filter(model => model.pricing_unit === unit)
   if (!models.length) return []
   return [{ unit, label: unitLabel(unit), models,
-    input: priceRange(models.flatMap(model => model.input_price_per_million == null ? [] : [model.input_price_per_million])),
-    output: priceRange(models.flatMap(model => model.output_price_per_million == null ? [] : [model.output_price_per_million])),
+    input: effectiveRange(models, 'input_price_per_million'),
+    output: effectiveRange(models, 'output_price_per_million'),
+    peakInput: effectiveRange(models, 'peak_input_price_per_million'),
+    peakOutput: effectiveRange(models, 'peak_output_price_per_million'),
+    offPeakInput: effectiveRange(models, 'off_peak_input_price_per_million'),
+    offPeakOutput: effectiveRange(models, 'off_peak_output_price_per_million'),
   }]
 }))
 function toggleModel(id: number): void {
@@ -147,19 +166,19 @@ onBeforeUnmount(() => { generation += 1; controller?.abort() })
         </div>
         <div v-if="selectedModels.length" class="comparison-summary" data-test="comparison-summary">
           <div class="summary-count"><strong>{{ selectedModels.length }}</strong><span>个供应商模型 · {{ comparedProviderCount }} 家供应商</span></div>
-          <div v-for="group in costGroups" :key="group.unit" class="summary-range"><span class="unit-chip" :class="{ points: group.unit === 'points' }">{{ group.label }}</span><span>输入 <b>{{ group.input }}</b></span><span>输出 <b>{{ group.output }}</b></span></div>
+          <div v-for="group in costGroups" :key="group.unit" class="summary-range"><span class="unit-chip" :class="{ points: group.unit === 'points' }">{{ group.label }}</span><span>标准 <b>{{ group.input }} / {{ group.output }}</b></span><span>高峰 <b>{{ group.peakInput }} / {{ group.peakOutput }}</b></span><span>低峰 <b>{{ group.offPeakInput }} / {{ group.offPeakOutput }}</b></span></div>
         </div>
         <div v-for="group in costGroups" :key="group.unit" class="cost-group">
           <div class="table-heading"><h3>{{ group.label }}价格</h3><span>{{ group.models.length }} 个模型 · 每百万 Token</span></div>
           <div class="table-wrap" tabindex="0" :aria-label="`${group.label}价格比较表，可横向滚动`">
             <table :aria-label="`供应商模型${group.label}价格比较`">
-              <thead><tr><th scope="col">上游模型 / 供应商</th><th v-for="[key, , label] in metrics" :key="key" scope="col">{{ label }}</th></tr></thead>
-              <tbody><tr v-for="model in group.models" :key="model.id" :data-test="`comparison-provider-model-${model.id}`"><th scope="row"><strong>{{ model.upstream_name }}</strong><span>{{ providerName(model) }}<small v-if="!providerById.get(model.provider_id)?.enabled" class="disabled-badge">已停用</small></span></th><td v-for="[key, field] in metrics" :key="key" :data-price="key" :class="{ missing: model[field] == null }">{{ price(model[field]) }}</td></tr></tbody>
+              <thead><tr><th scope="col">上游模型 / 供应商 · 倍率</th><th v-for="column in periodMetrics" :key="column.key" :data-period="column.period" scope="col">{{ column.title }} {{ column.label }}</th></tr></thead>
+              <tbody><tr v-for="model in group.models" :key="model.id" :data-test="`comparison-provider-model-${model.id}`"><th scope="row"><strong>{{ model.upstream_name }}</strong><span>{{ providerName(model) }}<small>{{ model.pricing_multiplier ?? 1 }}×</small><small v-if="!providerById.get(model.provider_id)?.enabled" class="disabled-badge">已停用</small></span></th><td v-for="column in periodMetrics" :key="column.key" :data-price="column.key" :class="{ missing: effectivePrice(model, column.field) == null }">{{ price(model, column.field) }}</td></tr></tbody>
             </table>
           </div>
         </div>
         <ElEmpty v-if="!loading && !selectedModels.length" description="选择供应商模型开始对比" />
-        <p v-if="selectedModels.length" class="comparison-note">价格为供应商模型原始配置值；0 表示免费，“未配置”表示暂无报价。</p>
+        <p v-if="selectedModels.length" class="comparison-note">有效价格 = 原始费率 × 供应商模型倍率；0 表示免费，“未配置”表示暂无报价。峰/低峰时段以对应上游约定为准。</p>
       </section>
     </div>
   </div>

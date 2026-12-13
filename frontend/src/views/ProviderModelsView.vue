@@ -16,6 +16,7 @@ import type { ModelType, ProviderModel, ProviderModelCreate } from '@/api/types'
 import PageHeader from '@/components/common/PageHeader.vue'
 import ViewStyleToggle from '@/components/common/ViewStyleToggle.vue'
 import { multiplyDecimals } from '@/utils/decimal'
+import { PROVIDER_MODEL_PRICE_PRESETS, PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT, type ProviderModelPricePreset } from '@/data/provider-model-price-presets'
 
 const route = useRoute()
 const providerId = computed(() => Number(route.params.providerId))
@@ -36,6 +37,7 @@ const editing = ref<ProviderModel | null>(null)
 const formOpen = ref(false)
 const search = ref('')
 const viewStyle = ref<'list' | 'card'>(localStorage.getItem('gateway.provider-models.view') === 'card' ? 'card' : 'list')
+const selectedPresetId = ref('')
 function saveViewStyle(value: 'list' | 'card'): void {
   viewStyle.value = value
   localStorage.setItem('gateway.provider-models.view', value)
@@ -58,15 +60,61 @@ const priceFields = [
   ['cache_write_30m_price_per_million', '30 分钟缓存写入'],
   ['cache_write_12h_price_per_million', '12 小时缓存写入'],
 ] as const
+const ratePeriods = [
+  { key: 'peak', label: '高峰', prefix: 'peak_' },
+  { key: 'off_peak', label: '低峰', prefix: 'off_peak_' },
+] as const
+const periodPriceFields = [
+  ['input_price_per_million', '输入'], ['output_price_per_million', '输出'],
+  ['cache_read_price_per_million', '缓存读取'], ['cache_write_price_per_million', '缓存写入'],
+  ['cache_write_30m_price_per_million', '缓存写入（30 分钟）'],
+  ['cache_write_12h_price_per_million', '缓存写入（12 小时）'],
+] as const
+const allPriceFieldKeys = [
+  ...periodPriceFields.map(([key]) => key),
+  ...periodPriceFields.map(([key]) => `peak_${key}` as const),
+  ...periodPriceFields.map(([key]) => `off_peak_${key}` as const),
+]
+const matchingPreset = computed(() => findPricePreset(editing.value?.upstream_name ?? draft.value.upstream_name))
+function normalizeModelName(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+}
+function findPricePreset(value: string): ProviderModelPricePreset | undefined {
+  const modelName = normalizeModelName(value)
+  if (!modelName) return undefined
+  return PROVIDER_MODEL_PRICE_PRESETS.find(item => item.aliases.some(alias => {
+    const normalizedAlias = normalizeModelName(alias)
+    return modelName === normalizedAlias || modelName.startsWith(`${normalizedAlias}-`)
+  }))
+}
+function applyPricePreset(item: ProviderModelPricePreset): void {
+  for (const key of allPriceFieldKeys) draft.value[key] = item[key]
+  draft.value.pricing_unit = 'money'
+  selectedPresetId.value = item.id
+}
+function applyMatchingPreset(): void {
+  const matched = matchingPreset.value
+  if (matched) applyPricePreset(matched)
+}
+function applySelectedPreset(): void {
+  const selected = PROVIDER_MODEL_PRICE_PRESETS.find(item => item.id === selectedPresetId.value)
+  if (selected) applyPricePreset(selected)
+}
+function effectivePrice(value: string | null, multiplier: string | number): string {
+  return value == null ? '未配置' : multiplyDecimals(value, String(multiplier)).replace(/0+$/, '').replace(/\.$/, '') || '0'
+}
 function empty(): ProviderModelCreate {
   return { upstream_name: '', display_name: null, pricing_unit: 'money', model_types: null,
-    pi_context_window: null, pi_max_tokens: null, pi_reasoning: null,
+    pi_context_window: null, pi_max_tokens: null, pi_reasoning: null, pricing_multiplier: '1',
     input_price_per_million: null, output_price_per_million: null,
     cache_read_price_per_million: null, cache_write_price_per_million: null,
-    cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null }
-}
-function displayPrice(value: string | null): string {
-  return value == null ? '未配置' : multiplyDecimals(value).replace(/0+$/, '').replace(/\.$/, '')
+    cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null,
+    peak_input_price_per_million: null, peak_output_price_per_million: null,
+    peak_cache_read_price_per_million: null, peak_cache_write_price_per_million: null,
+    peak_cache_write_30m_price_per_million: null, peak_cache_write_12h_price_per_million: null,
+    off_peak_input_price_per_million: null, off_peak_output_price_per_million: null,
+    off_peak_cache_read_price_per_million: null, off_peak_cache_write_price_per_million: null,
+    off_peak_cache_write_30m_price_per_million: null, off_peak_cache_write_12h_price_per_million: null }
 }
 function normalizeInternalPrice(value: string): string | null {
   const trimmed = value.trim()
@@ -105,6 +153,7 @@ function edit(model: ProviderModel | null): void {
   publicFormOpen.value = false
   editing.value = model
   draft.value = model === null ? empty() : { ...model, model_types: model.model_types ? [...model.model_types] : null }
+  selectedPresetId.value = model === null ? '' : findPricePreset(model.upstream_name)?.id ?? ''
   formOpen.value = true
   error.value = ''
 }
@@ -116,7 +165,12 @@ async function save(): Promise<void> {
   ) as ProviderModelCreate
   payload.display_name = payload.display_name?.trim() || null
   payload.model_types = payload.model_types?.length ? payload.model_types : null
-  for (const [key] of priceFields) {
+  const multiplier = Number(payload.pricing_multiplier)
+  if (!Number.isFinite(multiplier) || multiplier < 0.1 || multiplier > 10) {
+    error.value = '费率倍率范围为 0.10–10.00'
+    return
+  }
+  for (const key of allPriceFieldKeys) {
     const value = payload[key]
     if (value === '' || value === null) payload[key] = null
     else {
@@ -225,13 +279,14 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
         <tbody v-for="row in filtered" :key="row.id" :data-test="`provider-model-row-${row.id}`"><tr>
           <th><div class="model-primary">{{ row.upstream_name }}</div><div class="model-secondary">{{ row.display_name || '未设置内部名称' }}</div></th>
           <td><ElTag size="small" :type="row.pricing_unit === 'points' ? 'warning' : 'info'">{{ row.pricing_unit === 'points' ? '积分' : '价格' }}</ElTag></td>
-          <td class="numeric">{{ displayPrice(row.input_price_per_million) }}</td><td class="numeric">{{ displayPrice(row.output_price_per_million) }}</td>
+          <td class="numeric">{{ effectivePrice(row.input_price_per_million, row.pricing_multiplier) }}</td><td class="numeric">{{ effectivePrice(row.output_price_per_million, row.pricing_multiplier) }}</td>
           <td><div :data-test="`linked-public-models-${row.id}`" class="linked-list">{{ linkedModels(row.id).join('、') || '未关联公共模型' }}</div><div class="association"><select v-model.number="selectedPublicModels[row.id]" aria-label="选择对外模型"><option :value="null">选择已有模型</option><option v-for="model in publicModels" :key="model.id" :value="model.id">{{ model.display_name }}</option></select><ElButton size="small" :disabled="selectedPublicModels[row.id] == null || associating !== null" :loading="associating === row.id" @click="associate(row.id)">关联</ElButton></div></td>
           <td><div class="row-actions"><ElButton size="small" :data-test="`edit-provider-model-${row.id}`" :disabled="saving" @click="editRow(row)"><ElIcon><Setting /></ElIcon>配置</ElButton><ElButton size="small" type="primary" plain :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row)">创建关联</ElButton></div></td>
         </tr><tr class="model-detail-row"><td colspan="6"><div class="model-detail-content">
           <div class="model-detail-types"><span class="detail-label">模型类型</span><ElTag v-for="type in row.model_types ?? []" :key="type" size="small" effect="plain">{{ typeLabel(type) }}</ElTag><span v-if="!row.model_types?.length" class="detail-muted">未配置</span></div>
           <div class="model-detail-meta"><span>上下文 <b>{{ tokens(row.pi_context_window) }}</b></span><span>最大输出 <b>{{ tokens(row.pi_max_tokens) }}</b></span><span>推理 <b>{{ reasoning(row.pi_reasoning) }}</b></span></div>
-          <div class="model-detail-cache"><span v-for="[key, label] in priceFields.slice(2)" :key="key">{{ label }} <b>{{ displayPrice(row[key]) }}</b></span></div>
+          <div class="model-detail-cache"><span>倍率 <b>{{ row.pricing_multiplier }}×</b></span><span v-for="[key, label] in priceFields.slice(2)" :key="key">{{ label }} <b>{{ effectivePrice(row[key], row.pricing_multiplier) }}</b></span></div>
+          <div class="model-detail-periods"><span v-for="period in ratePeriods" :key="period.key"><b>{{ period.label }}</b><template v-for="[key, label] in priceFields" :key="key"> · {{ label }} {{ effectivePrice(row[`${period.prefix}${key}`], row.pricing_multiplier) }}</template></span></div>
         </div></td></tr></tbody>
       </table>
     </div>
@@ -245,9 +300,10 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
         <div class="model-meta-grid"><div><span>上下文窗口</span><strong>{{ tokens(row.pi_context_window) }}</strong></div><div><span>最大输出</span><strong>{{ tokens(row.pi_max_tokens) }}</strong></div><div><span>推理能力</span><strong>{{ reasoning(row.pi_reasoning) }}</strong></div></div>
         <section class="upstream-pricing" aria-label="供应商模型内部费率">
           <div class="price-caption">内部费率 <span>每百万 Token</span></div>
-          <div class="upstream-price-grid"><div><span>输入</span><strong>{{ displayPrice(row.input_price_per_million) }}</strong></div><div><span>输出</span><strong>{{ displayPrice(row.output_price_per_million) }}</strong></div></div>
-          <div class="cache-prices"><span v-for="[key, label] in priceFields.slice(2)" :key="key">{{ label }} <b>{{ displayPrice(row[key]) }}</b></span></div>
+          <div class="upstream-price-grid"><div><span>输入</span><strong>{{ effectivePrice(row.input_price_per_million, row.pricing_multiplier) }}</strong></div><div><span>输出</span><strong>{{ effectivePrice(row.output_price_per_million, row.pricing_multiplier) }}</strong></div></div>
+          <div class="cache-prices"><span v-for="[key, label] in priceFields.slice(2)" :key="key">{{ label }} <b>{{ effectivePrice(row[key], row.pricing_multiplier) }}</b></span></div>
         </section>
+        <section class="peak-pricing" aria-label="高峰与低峰价格"><div v-for="period in ratePeriods" :key="period.key"><span>{{ period.label }}</span><strong v-for="[key, label] in priceFields" :key="key">{{ label }} {{ effectivePrice(row[`${period.prefix}${key}`], row.pricing_multiplier) }}</strong></div></section>
         <div class="upstream-linked">
           <div class="linked-heading"><span>关联公共模型</span><span>{{ linkedModels(row.id).length }} 个</span></div>
           <div :data-test="`linked-public-models-${row.id}`" class="linked-tags"><span v-for="(linked, index) in linkedModels(row.id)" :key="index" :title="linked">{{ linked }}</span><small v-if="!linkedModels(row.id).length">暂无关联，可选择已有模型</small></div>
@@ -256,7 +312,7 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
         <div class="row-actions card-footer"><ElButton size="small" :data-test="`edit-provider-model-${row.id}`" :disabled="saving" @click="editRow(row)"><ElIcon><Setting /></ElIcon>快速配置</ElButton><ElButton size="small" type="primary" plain :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row)">创建公共模型并关联</ElButton></div>
       </article>
     </div>
-    <ElDialog v-model="formOpen" class="provider-model-config-dialog" :title="editing === null ? '添加供应商模型' : '配置供应商模型'" width="min(94vw, 54rem)" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" :teleported="false" destroy-on-close data-test="internal-model-dialog" @close="error = ''">
+    <ElDialog v-model="formOpen" class="provider-model-config-dialog" :title="editing === null ? '添加供应商模型' : '配置供应商模型'" width="min(94vw, 60rem)" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" :teleported="false" destroy-on-close data-test="internal-model-dialog" @close="error = ''">
       <div class="dialog-intro"><span class="dialog-intro-icon"><ElIcon><Setting /></ElIcon></span><div><strong>{{ editing?.upstream_name ?? '配置上游模型' }}</strong><p>完善模型能力和供应商侧内部费率，对外价格请在模型管理中设置。</p></div></div>
       <form class="model-editor-form" @submit.prevent="save">
         <section class="editor-section"><div class="editor-section-heading"><span>01</span><div><h3>基本信息</h3><p>上游名称、模型类型和上下文能力</p></div></div>
@@ -267,7 +323,11 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
         <fieldset class="type-picker" :disabled="saving"><legend>模型类型 <small>可多选</small></legend><div class="type-options"><button v-for="option in modelTypeOptions" :key="option.value" type="button" :aria-pressed="draft.model_types?.includes(option.value) ?? false" :data-test="`model-type-${option.value}`" @click="draft.model_types = (draft.model_types ?? []).includes(option.value) ? (draft.model_types ?? []).filter(type => type !== option.value) : [...(draft.model_types ?? []), option.value]"><span class="type-check">✓</span>{{ option.label }}</button></div></fieldset>
         <div class="basic-grid"><label>上下文窗口<ElInputNumber v-model="draft.pi_context_window" :min="1" :disabled="saving" controls-position="right" /></label><label>最大输出 Token<ElInputNumber v-model="draft.pi_max_tokens" :min="1" :disabled="saving" controls-position="right" /></label><label>推理能力<select v-model="draft.pi_reasoning" :disabled="saving"><option :value="null">未指定</option><option :value="true">支持推理</option><option :value="false">不支持推理</option></select></label></div></section>
         <section class="editor-section"><div class="editor-section-heading"><span>02</span><div><h3>内部费率</h3><p>每百万 Token；留空表示未配置，0 表示免费</p></div><select v-model="draft.pricing_unit" :disabled="saving" data-test="internal-pricing-unit"><option value="money">货币</option><option value="points">积分</option></select></div>
-        <div class="price-grid"><label v-for="[key, title] in priceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[key]" :data-test="`internal-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></section>
+        <div class="preset-panel"><div><span class="preset-kicker">PRICE PRESETS · {{ PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT }}</span><strong>{{ matchingPreset ? `识别到 ${matchingPreset.provider} ${matchingPreset.model}` : '匹配厂商公开参考价' }}</strong><p v-if="matchingPreset?.note">{{ matchingPreset.note }}</p><p>公开标价仅作起始参考；价格单位为 USD / 百万 Token，实际供应商折扣请手动调整。</p></div><div class="preset-controls"><select v-model="selectedPresetId" data-test="provider-price-preset"><option value="">选择价格预设…</option><optgroup v-for="brand in [...new Set(PROVIDER_MODEL_PRICE_PRESETS.map(item => item.provider))]" :key="brand" :label="brand"><option v-for="item in PROVIDER_MODEL_PRICE_PRESETS.filter(value => value.provider === brand)" :key="item.id" :value="item.id">{{ item.model }}</option></optgroup></select><ElButton size="small" :disabled="!matchingPreset" data-test="auto-match-provider-price" @click="applyMatchingPreset">自动匹配</ElButton><ElButton size="small" type="primary" plain :disabled="!selectedPresetId" data-test="apply-provider-price-preset" @click="applySelectedPreset">应用预设</ElButton></div><a v-if="selectedPresetId" :href="PROVIDER_MODEL_PRICE_PRESETS.find(item => item.id === selectedPresetId)?.source" target="_blank" rel="noopener noreferrer">查看价格来源 ↗</a></div>
+        <div class="rate-period"><div class="rate-period-heading"><strong>标准费率</strong><span>USD / 百万 Token</span></div><div class="price-grid"><label v-for="[key, title] in periodPriceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[key]" :data-test="`internal-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></div>
+        <div class="rate-period peak"><div class="rate-period-heading"><strong>高峰费率</strong><span>高峰时段由上游定义</span></div><div class="price-grid"><label v-for="[key, title] in periodPriceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[`peak_${key}`]" :data-test="`internal-peak-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></div>
+        <div class="rate-period off-peak"><div class="rate-period-heading"><strong>低峰费率</strong><span>低峰时段由上游定义</span></div><div class="price-grid"><label v-for="[key, title] in periodPriceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[`off_peak_${key}`]" :data-test="`internal-off-peak-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></div>
+        <div class="multiplier-row"><div><strong>供应商模型倍率</strong><p>用于展示有效成本 = 费率 × 倍率</p></div><ElInput v-model="draft.pricing_multiplier" data-test="provider-model-pricing-multiplier" :disabled="saving" inputmode="decimal" /></div></section>
         <div v-if="error" class="dialog-error" role="alert">{{ error }}</div>
         <div class="dialog-footer"><ElButton :disabled="saving" @click="formOpen = false">取消</ElButton><ElButton native-type="submit" type="primary" :loading="saving" data-test="save-internal-model">保存配置</ElButton></div>
       </form>
@@ -307,6 +367,8 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
 .detail-label { font-weight: 700; color: #334155; }
 .model-detail-meta span, .model-detail-cache span { color: #64748b; }
 .model-detail-meta b, .model-detail-cache b { color: #334155; font-weight: 600; }
+.model-detail-periods { display: flex; flex-wrap: wrap; gap: .6rem; color: #475569; }
+.model-detail-periods span { padding: .22rem .45rem; background: #f1f5f9; border-radius: .35rem; }
 .detail-muted { color: #94a3b8; }
 .models-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); gap: 1rem; align-items: stretch; }
 .upstream-card { display: flex; flex-direction: column; gap: .8rem; min-width: 0; padding: 1rem; background: white; border: 1px solid #e2e8f0; border-radius: .85rem; box-shadow: 0 3px 12px #0f172a04; }
@@ -330,6 +392,12 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
 .upstream-price-grid strong { color: #172033; font: 600 1.2rem ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 .cache-prices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem .75rem; padding: .55rem .7rem; color: #64748b; font-size: .68rem; border-top: 1px solid #e8edf4; }
 .cache-prices b { margin-left: .2rem; color: #334155; font-weight: 600; }
+.peak-pricing { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.peak-pricing > div { display: grid; gap: .25rem; min-width: 0; padding: .55rem .65rem; border: 1px solid #e7edf5; border-radius: .55rem; }
+.peak-pricing > div:first-child { background: #fff8f0; border-color: #f5e4d1; }
+.peak-pricing > div:last-child { background: #f2f8ff; border-color: #dce9fb; }
+.peak-pricing span { color: #64748b; font-size: .65rem; }
+.peak-pricing strong { color: #334155; font-size: .75rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .upstream-linked { display: grid; gap: .6rem; margin-bottom: auto; }
 .linked-heading { display: flex; justify-content: space-between; color: #64748b; font-size: .7rem; }
 .linked-tags { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .3rem; max-height: 6rem; overflow: auto; }
@@ -356,6 +424,25 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
 .editor-section-heading h3 { margin: 0; color: #172033; font-size: .9rem; }
 .editor-section-heading p { margin: .2rem 0 0; color: #64748b; font-size: .72rem; }
 .editor-section-heading > select { margin-left: auto; }
+.preset-panel { display: grid; gap: .65rem; padding: .85rem; background: linear-gradient(135deg, #f6f9ff, #fbfdff); border: 1px solid #dfe8fa; border-radius: .7rem; }
+.preset-panel > div:first-child { display: grid; gap: .25rem; }
+.preset-kicker { color: #3569e8; font-size: .62rem; font-weight: 750; letter-spacing: .08em; }
+.preset-panel strong { color: #263449; font-size: .8rem; }
+.preset-panel p { margin: 0; color: #64748b; font-size: .7rem; line-height: 1.45; }
+.preset-controls { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.preset-controls select { flex: 1 1 14rem; min-width: 0; height: 2rem; padding: 0 .5rem; color: #334155; background: white; border: 1px solid #d6deea; border-radius: .5rem; }
+.preset-panel > a { width: fit-content; color: #1d4ed8; font-size: .7rem; text-decoration: none; }
+.rate-period { display: grid; gap: .65rem; }
+.rate-period + .rate-period { padding-top: .75rem; border-top: 1px solid #edf1f6; }
+.rate-period-heading { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.rate-period-heading strong { color: #334155; font-size: .78rem; }
+.rate-period-heading span { color: #64748b; font-size: .68rem; }
+.rate-period.peak .rate-period-heading strong { color: #b45309; }
+.rate-period.off-peak .rate-period-heading strong { color: #1d4ed8; }
+.multiplier-row { display: flex; justify-content: space-between; gap: .8rem; align-items: center; padding: .75rem; background: #f8fafc; border: 1px solid #e7edf5; border-radius: .6rem; }
+.multiplier-row strong { color: #334155; font-size: .78rem; }
+.multiplier-row p { margin: .2rem 0 0; color: #64748b; font-size: .68rem; }
+.multiplier-row :deep(.el-input) { width: 8rem; }
 .basic-grid, .price-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
 .basic-grid label, .price-grid label, .model-editor-form > label { display: grid; min-width: 0; gap: .4rem; color: #334155; font-size: .76rem; font-weight: 650; }
 .basic-grid > label:last-child { grid-column: 1 / -1; }
@@ -379,7 +466,7 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
   .toolbar-actions { justify-content: space-between; }
   .models-table { min-width: 860px; }
   .models-card-grid { grid-template-columns: minmax(0, 1fr); }
-  .basic-grid, .price-grid { grid-template-columns: minmax(0, 1fr); }
+  .basic-grid, .price-grid, .peak-pricing { grid-template-columns: minmax(0, 1fr); }
   .basic-grid > label:last-child { grid-column: auto; }
   .model-meta-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .editor-section { padding: .8rem; }

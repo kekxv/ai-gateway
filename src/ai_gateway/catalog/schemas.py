@@ -544,12 +544,25 @@ class ProviderModelCreate(BaseModel):
     pi_context_window: int | None = Field(default=None, ge=1)
     pi_max_tokens: int | None = Field(default=None, ge=1)
     pi_reasoning: bool | None = None
+    pricing_multiplier: PriceMultiplier = Decimal("1.00")
     input_price_per_million: Price | None = None
     output_price_per_million: Price | None = None
     cache_read_price_per_million: Price | None = None
     cache_write_price_per_million: Price | None = None
     cache_write_30m_price_per_million: Price | None = None
     cache_write_12h_price_per_million: Price | None = None
+    peak_input_price_per_million: Price | None = None
+    peak_output_price_per_million: Price | None = None
+    peak_cache_read_price_per_million: Price | None = None
+    peak_cache_write_price_per_million: Price | None = None
+    peak_cache_write_30m_price_per_million: Price | None = None
+    peak_cache_write_12h_price_per_million: Price | None = None
+    off_peak_input_price_per_million: Price | None = None
+    off_peak_output_price_per_million: Price | None = None
+    off_peak_cache_read_price_per_million: Price | None = None
+    off_peak_cache_write_price_per_million: Price | None = None
+    off_peak_cache_write_30m_price_per_million: Price | None = None
+    off_peak_cache_write_12h_price_per_million: Price | None = None
 
     @model_validator(mode="after")
     def validate_types(self) -> ProviderModelCreate:
@@ -567,12 +580,25 @@ class ProviderModelUpdate(BaseModel):
     pi_context_window: int | None = Field(default=None, ge=1)
     pi_max_tokens: int | None = Field(default=None, ge=1)
     pi_reasoning: bool | None = None
+    pricing_multiplier: PriceMultiplier | None = None
     input_price_per_million: Price | None = None
     output_price_per_million: Price | None = None
     cache_read_price_per_million: Price | None = None
     cache_write_price_per_million: Price | None = None
     cache_write_30m_price_per_million: Price | None = None
     cache_write_12h_price_per_million: Price | None = None
+    peak_input_price_per_million: Price | None = None
+    peak_output_price_per_million: Price | None = None
+    peak_cache_read_price_per_million: Price | None = None
+    peak_cache_write_price_per_million: Price | None = None
+    peak_cache_write_30m_price_per_million: Price | None = None
+    peak_cache_write_12h_price_per_million: Price | None = None
+    off_peak_input_price_per_million: Price | None = None
+    off_peak_output_price_per_million: Price | None = None
+    off_peak_cache_read_price_per_million: Price | None = None
+    off_peak_cache_write_price_per_million: Price | None = None
+    off_peak_cache_write_30m_price_per_million: Price | None = None
+    off_peak_cache_write_12h_price_per_million: Price | None = None
 
     @model_validator(mode="after")
     def validate_types(self) -> ProviderModelUpdate:
@@ -580,6 +606,8 @@ class ProviderModelUpdate(BaseModel):
             self.model_types = normalized_model_types(self.model_types)
         if "pricing_unit" in self.model_fields_set and self.pricing_unit is None:
             raise ValueError("pricing_unit cannot be null")
+        if "pricing_multiplier" in self.model_fields_set and self.pricing_multiplier is None:
+            raise ValueError("pricing_multiplier cannot be null")
         return self
 
 

@@ -12,7 +12,7 @@ const providers: ProviderResponse[] = [11, 12].map((id, index) => ({
   protocols: [{ id: id * 10, protocol: 'openai', base_url: 'https://example.test/v1', websocket_url: null, has_extra_headers: false, supports_responses: true, enabled: true }],
 }))
 const internalModels: ProviderModel[] = [
-  { id: 71, provider_id: 11, upstream_name: 'deepseek-v4-flash', display_name: 'Flash 标准线路', pricing_unit: 'money', input_price_per_million: '0.21000000', output_price_per_million: '0.35000000' },
+  { id: 71, provider_id: 11, upstream_name: 'deepseek-v4-flash', display_name: 'Flash 标准线路', pricing_unit: 'money', input_price_per_million: '0.15000000', output_price_per_million: '0.60000000', peak_input_price_per_million: '0.30000000', peak_output_price_per_million: '1.20000000', off_peak_input_price_per_million: '0.15000000', off_peak_output_price_per_million: '0.60000000' },
   { id: 72, provider_id: 11, upstream_name: 'deepseek-v4-pro', display_name: 'Pro 高性能线路', pricing_unit: 'money', input_price_per_million: '1.72000000', output_price_per_million: '6.80000000' },
   { id: 73, provider_id: 11, upstream_name: 'deepseek-v4-flash-vision-experimental-2026-12-12', display_name: 'Flash Vision · 图像理解实验模型', pricing_unit: 'money', input_price_per_million: null, output_price_per_million: null },
   { id: 74, provider_id: 11, upstream_name: 'qwen3.7-plus', display_name: 'Qwen 通用线路', pricing_unit: 'points', input_price_per_million: '12', output_price_per_million: '36' },
@@ -21,8 +21,15 @@ const internalModels: ProviderModel[] = [
   { id: 84, provider_id: 12, upstream_name: 'qwen3.7-plus', display_name: 'Qwen 企业专线', pricing_unit: 'points', input_price_per_million: '10', output_price_per_million: '30' },
 ].map(model => ({
   ...model, model_types: ['text'], pi_context_window: 128000, pi_max_tokens: 8192, pi_reasoning: true,
+  pricing_multiplier: '1',
   cache_read_price_per_million: '0', cache_write_price_per_million: null,
   cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null,
+  peak_input_price_per_million: null, peak_output_price_per_million: null,
+  peak_cache_read_price_per_million: null, peak_cache_write_price_per_million: null,
+  peak_cache_write_30m_price_per_million: null, peak_cache_write_12h_price_per_million: null,
+  off_peak_input_price_per_million: null, off_peak_output_price_per_million: null,
+  off_peak_cache_read_price_per_million: null, off_peak_cache_write_price_per_million: null,
+  off_peak_cache_write_30m_price_per_million: null, off_peak_cache_write_12h_price_per_million: null,
 } as ProviderModel))
 const publicModels: ModelResponse[] = [
   ['deepseek-v4-flash', 'DeepSeek V4 Flash', 'deepseek', '0.28', '0.42'],
@@ -144,6 +151,8 @@ test('provider model configuration opens as a polished dialog with multi-select 
   await expect(page.getByTestId('provider-model-row-71')).toContainText('文本')
   await expect(page.getByTestId('provider-model-row-71')).toContainText('上下文')
   await expect(page.getByTestId('provider-model-row-71')).toContainText('缓存读取')
+  await expect(page.getByTestId('provider-model-row-71')).toContainText('高峰')
+  await expect(page.getByTestId('provider-model-row-71')).toContainText('低峰')
   await screenshot(page, 'provider-model-list-desktop.png')
   await page.getByTestId('edit-provider-model-71').click()
   const dialog = page.getByRole('dialog', { name: '配置供应商模型' })
@@ -154,6 +163,9 @@ test('provider model configuration opens as a polished dialog with multi-select 
   await expect(dialog.getByTestId('model-type-text')).toHaveAttribute('aria-pressed', 'true')
   await expect(dialog.getByTestId('internal-cache_write_30m_price_per_million')).toBeVisible()
   await expect(dialog.getByTestId('internal-cache_write_12h_price_per_million')).toBeVisible()
+  await dialog.getByTestId('auto-match-provider-price').click()
+  await expect(dialog.getByTestId('internal-peak_input_price_per_million').locator('input')).toHaveValue('0.3')
+  await expect(dialog.getByTestId('internal-off_peak_output_price_per_million').locator('input')).toHaveValue('0.6')
   await screenshot(page, 'provider-model-config-dialog-desktop.png')
   await page.setViewportSize({ width: 390, height: 844 })
   await expectContained(page)

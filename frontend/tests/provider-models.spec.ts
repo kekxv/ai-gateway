@@ -11,9 +11,16 @@ const internalModel: ProviderModel = {
   id: 71, provider_id: 11, upstream_name: 'native-chat', display_name: '内部聊天模型',
   pricing_unit: 'points', model_types: ['text', 'image', 'audio'], pi_context_window: 128000,
   pi_max_tokens: 16000, pi_reasoning: true,
+  pricing_multiplier: '1',
   input_price_per_million: '1.12345678', output_price_per_million: '2',
   cache_read_price_per_million: null, cache_write_price_per_million: null,
   cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null,
+  peak_input_price_per_million: null, peak_output_price_per_million: null,
+  peak_cache_read_price_per_million: null, peak_cache_write_price_per_million: null,
+  peak_cache_write_30m_price_per_million: null, peak_cache_write_12h_price_per_million: null,
+  off_peak_input_price_per_million: null, off_peak_output_price_per_million: null,
+  off_peak_cache_read_price_per_million: null, off_peak_cache_write_price_per_million: null,
+  off_peak_cache_write_30m_price_per_million: null, off_peak_cache_write_12h_price_per_million: null,
 }
 const server = setupServer()
 beforeAll(() => { server.listen({ onUnhandledRequest: 'error' }) })
@@ -38,6 +45,13 @@ async function open(): Promise<VueWrapper> {
   const wrapper = mount(ProviderModelsView, { global: { plugins: [router] }, attachTo: document.body })
   await flushPromises()
   return wrapper
+}
+function setDialogInput(selector: string, value: string): void {
+  const input = document.querySelector<HTMLInputElement>(selector)
+  if (!input) throw new Error(`找不到输入框 ${selector}`)
+  input.value = value
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  input.dispatchEvent(new Event('change', { bubbles: true }))
 }
 
 describe('供应商模型内部配置', () => {
@@ -70,6 +84,34 @@ describe('供应商模型内部配置', () => {
     wrapper.unmount()
   })
 
+  it('按上游名称自动匹配 DeepSeek 峰谷预设并允许手动改倍率', async () => {
+    server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([
+      { ...internalModel, upstream_name: 'deepseek-v4-flash' },
+    ])))
+    const wrapper = await open()
+    await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
+    await wrapper.get('[data-test="auto-match-provider-price"]').trigger('click')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-input_price_per_million"]')?.value).toBe('0.15')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-peak-input_price_per_million"]')?.value).toBe('0.3')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-off-peak-output_price_per_million"]')?.value).toBe('0.6')
+    setDialogInput('[data-test="provider-model-pricing-multiplier"]', '1.25')
+    expect(document.querySelector<HTMLInputElement>('[data-test="provider-model-pricing-multiplier"]')?.value).toBe('1.25')
+    wrapper.unmount()
+  })
+
+  it('自动匹配 GPT-6.3 Astra 的官方 API 价格预设', async () => {
+    server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([
+      { ...internalModel, upstream_name: 'gpt-6.3-astra' },
+    ])))
+    const wrapper = await open()
+    await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
+    await wrapper.get('[data-test="auto-match-provider-price"]').trigger('click')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-input_price_per_million"]')?.value).toBe('8')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-cache_read_price_per_million"]')?.value).toBe('0.4')
+    expect(document.querySelector<HTMLInputElement>('[data-test="internal-output_price_per_million"]')?.value).toBe('40')
+    wrapper.unmount()
+  })
+
   it('在弹窗中多选模型类型并只向内部模型接口提交内部配置', async () => {
     let body: Record<string, unknown> | undefined
     server.use(http.patch('/admin/provider-models/71', async ({ request }) => {
@@ -81,10 +123,13 @@ describe('供应商模型内部配置', () => {
     expect(wrapper.find('[data-test="internal-model-dialog"]').exists()).toBe(true)
     await wrapper.get('[data-test="model-type-video"]').trigger('click')
     await wrapper.get('[data-test="internal-input_price_per_million"]').setValue('3.00000001')
+    setDialogInput('[data-test="internal-peak-input_price_per_million"]', '4')
+    setDialogInput('[data-test="internal-off-peak-input_price_per_million"]', '2')
+    setDialogInput('[data-test="provider-model-pricing-multiplier"]', '1.5')
     await wrapper.get('[data-test="internal-pricing-unit"]').setValue('money')
-    await wrapper.get('form').trigger('submit')
+    document.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     await flushPromises()
-    expect(body).toMatchObject({ input_price_per_million: '3.00000001', pricing_unit: 'money', pi_context_window: 128000, model_types: ['text', 'image', 'audio', 'video'] })
+    expect(body).toMatchObject({ input_price_per_million: '3.00000001', peak_input_price_per_million: '4', off_peak_input_price_per_million: '2', pricing_multiplier: '1.5', pricing_unit: 'money', pi_context_window: 128000, model_types: ['text', 'image', 'audio', 'video'] })
     expect(body).not.toHaveProperty('upstream_name')
     expect(body).not.toHaveProperty('provider_id')
     expect(body).not.toHaveProperty('id')

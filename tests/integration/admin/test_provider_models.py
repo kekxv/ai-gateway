@@ -69,6 +69,38 @@ async def test_provider_model_prices_and_points_are_independent(admin_client: As
     assert Decimal(public.json()["input_price_per_million"]) == 20
 
 
+async def test_provider_model_peak_off_peak_prices_and_multiplier_are_saved(
+    admin_client: AsyncClient,
+) -> None:
+    pid = await provider(admin_client, "peak-provider")
+    created = await admin_client.post(
+        f"/admin/providers/{pid}/models",
+        json={
+            "upstream_name": "deepseek-v4-flash",
+            "pricing_multiplier": "1.25",
+            "input_price_per_million": "0.15",
+            "peak_input_price_per_million": "0.30",
+            "peak_output_price_per_million": "1.20",
+            "peak_cache_read_price_per_million": "0.006",
+            "off_peak_input_price_per_million": "0.15",
+            "off_peak_output_price_per_million": "0.60",
+            "off_peak_cache_read_price_per_million": "0.003",
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert Decimal(created.json()["pricing_multiplier"]) == Decimal("1.25")
+    assert Decimal(created.json()["peak_input_price_per_million"]) == Decimal("0.30")
+    assert Decimal(created.json()["off_peak_cache_read_price_per_million"]) == Decimal("0.003")
+
+    updated = await admin_client.patch(
+        f"/admin/provider-models/{created.json()['id']}",
+        json={"pricing_multiplier": "0.80", "off_peak_output_price_per_million": "0.50"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert Decimal(updated.json()["pricing_multiplier"]) == Decimal("0.80")
+    assert Decimal(updated.json()["off_peak_output_price_per_million"]) == Decimal("0.50")
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -77,6 +109,8 @@ async def test_provider_model_prices_and_points_are_independent(admin_client: As
         {"pricing_unit": "invalid"},
         {"upstream_name": " "},
         {"input_price_per_million": "NaN"},
+        {"pricing_multiplier": "0.09"},
+        {"pricing_multiplier": "10.01"},
         {"public_price": "10"},
     ],
 )

@@ -17,8 +17,15 @@ const secondary = { ...provider, id: 12, name: '备用供应商', enabled: false
 const internal: ProviderModel = {
   id: 71, provider_id: 11, upstream_name: 'native-chat', display_name: '内部聊天', pricing_unit: 'money',
   model_types: ['text'], pi_context_window: null, pi_max_tokens: null, pi_reasoning: null,
+  pricing_multiplier: '1.5',
   input_price_per_million: '0.10000001', output_price_per_million: '0.2', cache_read_price_per_million: '0E-8',
   cache_write_price_per_million: null, cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null,
+  peak_input_price_per_million: '0.2', peak_output_price_per_million: '0.4',
+  peak_cache_read_price_per_million: null, peak_cache_write_price_per_million: null,
+  peak_cache_write_30m_price_per_million: null, peak_cache_write_12h_price_per_million: null,
+  off_peak_input_price_per_million: '0.05', off_peak_output_price_per_million: '0.1',
+  off_peak_cache_read_price_per_million: null, off_peak_cache_write_price_per_million: null,
+  off_peak_cache_write_30m_price_per_million: null, off_peak_cache_write_12h_price_per_million: null,
 }
 const other = { ...internal, id: 72, provider_id: 12, pricing_unit: 'points' as const, input_price_per_million: '5', output_price_per_million: '6' }
 const unpriced = { ...internal, id: 73, upstream_name: 'native-image', display_name: '图像专用', input_price_per_million: null, output_price_per_million: null }
@@ -61,17 +68,19 @@ describe('供应商模型成本对比', () => {
     const row = wrapper.get('[data-test="comparison-provider-model-72"]')
     expect(row.text()).toContain('备用供应商')
     expect(row.text()).toContain('已停用')
-    expect(row.get('[data-price="input"]').text()).toBe('5')
+    expect(row.get('[data-price="input"]').text()).toBe('7.5')
     expect(wrapper.findAll('[data-test="comparison-provider-model-71"]')).toHaveLength(1)
     expect(publicRequests).toBe(0)
     wrapper.unmount()
   })
 
-  it('保留八位精度、明确零值和未知价格，供应商倍率不改变配置价', async () => {
+  it('保留八位精度并按供应商模型倍率展示标准、高峰与低峰价', async () => {
     const wrapper = await open()
     const row = wrapper.get('[data-test="comparison-provider-model-71"]')
-    expect(row.get('[data-price="input"]').text()).toBe('0.10000001')
-    expect(row.get('[data-price="output"]').text()).toBe('0.2')
+    expect(row.get('[data-price="input"]').text()).toBe('0.15000002')
+    expect(row.get('[data-price="output"]').text()).toBe('0.3')
+    expect(row.get('[data-price="peak-input"]').text()).toBe('0.3')
+    expect(row.get('[data-price="off-peak-output"]').text()).toBe('0.15')
     expect(row.get('[data-price="cacheRead"]').text()).toBe('0')
     expect(row.get('[data-price="cacheWrite"]').text()).toBe('未配置')
     expect(row.get('[data-price="cacheWrite30m"]').text()).toBe('未配置')

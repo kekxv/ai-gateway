@@ -463,12 +463,25 @@ export interface ProviderModel {
   pi_context_window: number | null
   pi_max_tokens: number | null
   pi_reasoning: boolean | null
+  pricing_multiplier: string | number
   input_price_per_million: string | null
   output_price_per_million: string | null
   cache_read_price_per_million: string | null
   cache_write_price_per_million: string | null
   cache_write_30m_price_per_million: string | null
   cache_write_12h_price_per_million: string | null
+  peak_input_price_per_million: string | null
+  peak_output_price_per_million: string | null
+  peak_cache_read_price_per_million: string | null
+  peak_cache_write_price_per_million: string | null
+  peak_cache_write_30m_price_per_million: string | null
+  peak_cache_write_12h_price_per_million: string | null
+  off_peak_input_price_per_million: string | null
+  off_peak_output_price_per_million: string | null
+  off_peak_cache_read_price_per_million: string | null
+  off_peak_cache_write_price_per_million: string | null
+  off_peak_cache_write_30m_price_per_million: string | null
+  off_peak_cache_write_12h_price_per_million: string | null
 }
 
 export type ProviderModelCreate = Omit<ProviderModel, 'id' | 'provider_id'>

@@ -114,9 +114,16 @@ const providerModels: ProviderModel[] = [
   id: Number(id), provider_id: Number(provider_id), upstream_name: String(upstream_name),
   display_name: null, pricing_unit: 'money', model_types: null,
   pi_context_window: null, pi_max_tokens: null, pi_reasoning: null,
+  pricing_multiplier: '1',
   input_price_per_million: null, output_price_per_million: null,
   cache_read_price_per_million: null, cache_write_price_per_million: null,
   cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null,
+  peak_input_price_per_million: null, peak_output_price_per_million: null,
+  peak_cache_read_price_per_million: null, peak_cache_write_price_per_million: null,
+  peak_cache_write_30m_price_per_million: null, peak_cache_write_12h_price_per_million: null,
+  off_peak_input_price_per_million: null, off_peak_output_price_per_million: null,
+  off_peak_cache_read_price_per_million: null, off_peak_cache_write_price_per_million: null,
+  off_peak_cache_write_30m_price_per_million: null, off_peak_cache_write_12h_price_per_million: null,
 }))
 
 const routeFixture: ModelRouteResponse = {
