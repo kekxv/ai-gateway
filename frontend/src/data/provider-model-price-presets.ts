@@ -540,7 +540,9 @@ export const PROVIDER_MODEL_PRICE_PRESETS: ProviderModelPricePreset[] = [
   preset('claude-sonnet-4-5', 'Anthropic Claude', 'Claude Sonnet 4.5', ['claude-sonnet-4-5'], rate('3', '15', '0.3'), claude),
   preset('claude-haiku-4-5', 'Anthropic Claude', 'Claude Haiku 4.5', ['claude-haiku-4-5'], rate('1', '5', '0.1'), claude),
   preset('gemini-3-8-flash', 'Google Gemini', 'Gemini 3.8 Flash', ['gemini-3.8-flash'], rate('1.5', '7.5', '0.15'), gemini, '按 2027-01-01 起标准价；2026-12-31 前官方有促销价。'),
-  preset('gemini-3-1-pro', 'Google Gemini', 'Gemini 3.1 Pro Preview', ['gemini-3.1-pro-preview', 'gemini-3.1-pro-preview-customtools'], rate('2', '12', '0.2'), gemini, '标准价按输入提示不超过 200k Token；长提示采用更高阶价。'),
+  { ...preset('gemini-3-1-pro', 'Google Gemini', 'Gemini 3.1 Pro Preview', ['gemini-3.1-pro-preview', 'gemini-3.1-pro-preview-customtools'], {
+    ...rate('2', '12', '0.2'), long_context_input_price_per_million: '4', long_context_output_price_per_million: '18', long_context_cache_read_price_per_million: '0.4',
+  }, gemini, '标准价：输入 ≤ 200k Token 为短上下文，超过后使用长上下文价格；缓存存储费另计。'), short_context_max_tokens: 200000 },
   preset('gemini-3-5-flash-lite', 'Google Gemini', 'Gemini 3.5 Flash-Lite', ['gemini-3.5-flash-lite'], rate('0.3', '2.5', '0.03'), gemini),
   preset('gemini-3-flash', 'Google Gemini', 'Gemini 3 Flash Preview', ['gemini-3-flash-preview'], rate('0.5', '3', '0.05'), gemini),
   preset('qwen-4-max', 'Alibaba Qwen', 'Qwen4-Max', ['qwen4-max'], rate('1.5', '4.5'), qwen, '国际站美元标准价；批处理有单独折扣。'),

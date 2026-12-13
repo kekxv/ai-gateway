@@ -241,6 +241,12 @@ function apiKeyLabel(name: string | null): string {
     </ElSkeleton>
     <div v-else-if="detail !== null" class="detail-content">
 
+      <section v-if="detail.tool_risk_level" class="tool-risk-panel" data-test="tool-risk-detail">
+        <h3>工具调用风险 <ElTag :type="detail.tool_risk_level === 'critical' ? 'danger' : detail.tool_risk_level === 'high' ? 'warning' : 'info'">{{ detail.tool_risk_level === 'critical' ? '严重风险' : detail.tool_risk_level === 'high' ? '高风险' : '未命中规则' }}</ElTag></h3>
+        <p>根据模型生成的工具调用参数识别，不代表工具已经执行；未命中也不代表安全。</p>
+        <p v-if="detail.tool_risk?.incomplete">部分调用无法完整检测。</p>
+        <ul v-if="detail.tool_risk?.findings.length"><li v-for="(finding, index) in detail.tool_risk.findings" :key="index">{{ finding.reason }}（{{ finding.rule }}）</li></ul>
+      </section>
       <!-- Hero cards: Model + Key Metrics -->
       <section class="hero-section">
         <div class="hero-card hero-model">
@@ -456,6 +462,8 @@ function apiKeyLabel(name: string | null): string {
 </template>
 
 <style scoped>
+.tool-risk-panel { padding: 1rem; border: 1px solid var(--gateway-border); border-radius: .75rem; overflow-wrap: anywhere; }
+.tool-risk-panel p { font-size: .85rem; color: var(--gateway-muted); }
 /* Header */
 .drawer-heading {
   margin: 0;

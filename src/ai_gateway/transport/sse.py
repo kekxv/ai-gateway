@@ -7,6 +7,7 @@ from time import monotonic
 import httpx
 import orjson
 
+from ai_gateway.audit.tool_risk import ToolRiskCollector
 from ai_gateway.billing.usage import extract_native_openai_usage, extract_provider_usage
 from ai_gateway.core.enums import Protocol
 from ai_gateway.core.errors import GatewayError
@@ -156,6 +157,9 @@ class GatewayContext:
     error_observed: bool = False
     gemini_eof_decodes: int = 0
     _estimated_output_utf8_bytes: int = field(default=0, init=False, repr=False)
+    tool_risk: ToolRiskCollector = field(default_factory=ToolRiskCollector, init=False)
+    _risk_decoder: SSEDecoder = field(default_factory=SSEDecoder, init=False, repr=False)
+    _risk_decoder_failed: bool = field(default=False, init=False)
     _audit_preview: bytearray = field(default_factory=bytearray, init=False, repr=False)
 
     @property
@@ -373,6 +377,14 @@ class GatewayContext:
         if not chunk:
             return
         self.emitted_any = True
+        if not self._risk_decoder_failed:
+            try:
+                for event in self._risk_decoder.feed(chunk):
+                    if event.data and event.data != b"[DONE]":
+                        self.tool_risk.safe_observe(event.data)
+            except (ValueError, UnicodeDecodeError):
+                self.tool_risk.incomplete = True
+                self._risk_decoder_failed = True
         remaining = self.audit_body_limit_bytes - len(self._audit_preview)
         if remaining > 0:
             self._audit_preview.extend(chunk[:remaining])

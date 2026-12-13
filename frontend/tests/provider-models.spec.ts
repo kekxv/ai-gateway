@@ -366,3 +366,37 @@ describe('供应商模型内部配置', () => {
     wrapper.unmount()
   })
 })
+
+it('匹配和切换模式保留自定义上下文分界，同时填入短长两档', async () => {
+  server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([
+    { ...internalModel, upstream_name: 'gpt-6.3-astra', short_context_max_tokens: 128000 },
+  ])))
+  const wrapper = await open()
+  await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
+  await wrapper.get('[data-test="auto-match-provider-price"]').trigger('click')
+  const limit = wrapper.get('[data-test="short-context-limit"] input')
+  expect((limit.element as HTMLInputElement).value).toBe('128000')
+  expect(wrapper.text()).toContain('输入 > 128,000 Token 时使用')
+  await limit.setValue('64000')
+  await limit.trigger('change')
+  await wrapper.get('[data-test="provider-price-variant"]').setValue('fast-short')
+  await wrapper.get('[data-test="apply-provider-price-preset"]').trigger('click')
+  expect((limit.element as HTMLInputElement).value).toBe('64000')
+  expect((wrapper.get('[data-test="internal-input_price_per_million"]').element as HTMLInputElement).value).toBe('16')
+  expect((wrapper.get('[data-test="internal-long_context_input_price_per_million"]').element as HTMLInputElement).value).toBe('32')
+  wrapper.unmount()
+})
+
+it('Gemini 3.1 Pro 匹配已核对的两档报价和 200k 分界', async () => {
+  server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([
+    { ...internalModel, upstream_name: 'gemini-3.1-pro-preview' },
+  ])))
+  const wrapper = await open()
+  await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
+  await wrapper.get('[data-test="auto-match-provider-price"]').trigger('click')
+  expect((wrapper.get('[data-test="internal-input_price_per_million"]').element as HTMLInputElement).value).toBe('2')
+  expect((wrapper.get('[data-test="internal-long_context_input_price_per_million"]').element as HTMLInputElement).value).toBe('4')
+  expect((wrapper.get('[data-test="internal-long_context_output_price_per_million"]').element as HTMLInputElement).value).toBe('18')
+  expect((wrapper.get('[data-test="short-context-limit"] input').element as HTMLInputElement).value).toBe('200000')
+  wrapper.unmount()
+})

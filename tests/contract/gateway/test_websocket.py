@@ -1249,6 +1249,20 @@ async def test_provider_observed_success_negotiates_safe_subprotocol_and_complet
 
     async def succeeded(*_: Any, **kwargs: Any) -> RelayResult:
         assert kwargs["subprotocols"] == ("realtime",)
+        await kwargs["commit_frame"](
+            "upstream",
+            orjson.dumps(
+                {
+                    "type": "response.output_item.done",
+                    "item": {
+                        "type": "function_call",
+                        "id": "risk-call",
+                        "name": "shell",
+                        "arguments": '{"cmd":"rm -rf /"}',
+                    },
+                }
+            ),
+        )
         return RelayResult(
             close_code=1000,
             close_reason="ok",
@@ -1282,6 +1296,7 @@ async def test_provider_observed_success_negotiates_safe_subprotocol_and_complet
     assert route_router.successes == [1]
     assert route_router.failures == []
     assert audit.completed is not None
+    assert audit.completed.tool_risk["level"] == "critical"
     assert audit.failed is None
 
 

@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai_gateway.audit.codec import DEFAULT_AUDIT_BODY_LIMIT_BYTES, gzip_json
 from ai_gateway.audit.redaction import redact_headers, redact_json
+from ai_gateway.audit.tool_risk import ToolRiskCollector
 from ai_gateway.core.config import get_settings
 from ai_gateway.core.enums import Protocol, RequestStatus, SessionAffinityStatus, UsageSource
 from ai_gateway.db.models import RequestLog, RequestLogDetail
@@ -74,6 +75,7 @@ class RequestResult:
     metadata: Mapping[str, Any] = field(default_factory=dict)
     cache_write_tokens_30m: int = 0
     cache_write_tokens_12h: int = 0
+    tool_risk: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +100,7 @@ class RequestFailure:
     metadata: Mapping[str, Any] = field(default_factory=dict)
     cache_write_tokens_30m: int = 0
     cache_write_tokens_12h: int = 0
+    tool_risk: dict[str, Any] | None = None
 
 
 class AuditService:
@@ -179,6 +182,7 @@ class AuditService:
             headers=result.headers,
             body=result.body,
             metadata=result.metadata,
+            tool_risk=result.tool_risk,
         )
 
     async def fail_request(self, request_id: UUID, failure: RequestFailure) -> None:
@@ -209,6 +213,7 @@ class AuditService:
             headers=failure.headers,
             body=failure.body,
             metadata=failure.metadata,
+            tool_risk=failure.tool_risk,
         )
 
     async def _finish_request(
@@ -235,8 +240,19 @@ class AuditService:
         headers: Mapping[str, str],
         body: Any | None,
         metadata: Mapping[str, Any],
+        tool_risk: dict[str, Any] | None,
     ) -> None:
         try:
+            if tool_risk is None:
+                collector = ToolRiskCollector()
+                decoded = _redacted_body(body, content_type=_content_type(headers))
+                if isinstance(decoded, dict) and decoded.get("format") == "sse":
+                    for event in decoded["events"]:
+                        if isinstance(event.get("data"), dict):
+                            collector.safe_observe(event["data"])
+                else:
+                    collector.safe_observe(decoded)
+                tool_risk = collector.summary()
             response_metadata = dict(metadata)
             response_metadata["usage"] = {
                 "input_tokens": prompt_tokens,
@@ -275,6 +291,8 @@ class AuditService:
                         latency_ms=latency_ms,
                         first_token_ms=first_token_ms,
                         error_code=error_code,
+                        tool_risk_level=tool_risk["level"],
+                        tool_risk=tool_risk,
                         completed_at=self._clock(),
                     )
                 )

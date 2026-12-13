@@ -1011,3 +1011,67 @@ def test_stored_repetitive_fixture_is_smaller_than_uncompressed_json() -> None:
     value = {"body": {"message": "audit fixture " * 1000}}
 
     assert len(gzip_json(value)) < len(str(value).encode())
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_tool_risk_survives_detail_cleanup_and_filters_without_payload_reads(
+    session, audit_session_factory, audit_records, audit_settings, monkeypatch, failed
+):
+    admin, member, api_key, model, provider, route = audit_records
+    service = AuditService(audit_session_factory, body_limit_bytes=128)
+    request_id = await service.start_request(
+        RequestContext(
+            user_id=member.id,
+            api_key_id=api_key.id,
+            inbound_protocol=Protocol.OPENAI,
+            transport="http",
+            stream=False,
+        ),
+        b'{"messages":[{"role":"user","content":"rm -rf /"}]}',
+    )
+    result = {
+        "body": {
+            "choices": [
+                {
+                    "message": {
+                        "tool_calls": [
+                            {
+                                "function": {
+                                    "name": "exec_command",
+                                    "arguments": '{"cmd":"rm -rf /","secret":"never-copy-me"}',
+                                }
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    }
+    if failed:
+        await service.fail_request(request_id, RequestFailure(error_code="disconnect", **result))
+    else:
+        await service.complete_request(request_id, RequestResult(**result))
+    await session.execute(delete(RequestLogDetail).where(RequestLogDetail.id == str(request_id)))
+    import ai_gateway.admin.request_logs as api
+
+    monkeypatch.setattr(api, "gunzip_json", lambda _: pytest.fail("must not read payload"))
+    async for client in _client_for(session, audit_settings, admin):
+        own = await client.get("/user/request-logs", params={"tool_risk_level": "critical"})
+        assert own.json()["items"] == []
+        assert (await client.get(f"/user/request-logs/{request_id}")).status_code == 404
+    for user, prefix in [(admin, "/admin"), (member, "/user")]:
+        async for client in _client_for(session, audit_settings, user):
+            response = await client.get(
+                prefix + "/request-logs", params={"tool_risk_level": "critical"}
+            )
+            assert response.status_code == 200, response.text
+            items = response.json()["items"]
+            assert len(items) == 1
+            assert items[0]["id"] == str(request_id)
+            assert items[0]["tool_risk_level"] == "critical"
+            assert "never-copy-me" not in response.text
+            assert "recursive_delete" in response.text
+            high = await client.get(prefix + "/request-logs", params={"tool_risk_level": "high"})
+            assert high.json()["items"] == []
+            detail = await client.get(prefix + f"/request-logs/{request_id}")
+            assert detail.json()["tool_risk"]["level"] == "critical"

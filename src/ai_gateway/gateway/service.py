@@ -1065,6 +1065,7 @@ class GatewayService:
                         first_token_ms=context.first_token_ms,
                         headers=dict(upstream.headers),
                         body=context.audit_preview,
+                        tool_risk=context.tool_risk.summary(),
                         metadata={
                             "attempts": attempts,
                             "billing_recovery_pending": billing_recovery_pending,
@@ -1100,6 +1101,7 @@ class GatewayService:
                         first_token_ms=context.first_token_ms,
                         headers=dict(upstream.headers),
                         body=context.audit_preview,
+                        tool_risk=context.tool_risk.summary(),
                         metadata={
                             "attempts": attempts,
                             "billing_recovery_pending": billing_recovery_pending,

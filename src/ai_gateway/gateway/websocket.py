@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ai_gateway.audit.service import AuditService, RequestContext, RequestFailure, RequestResult
+from ai_gateway.audit.tool_risk import ToolRiskCollector
 from ai_gateway.auth.api_key import ApiKeyPrincipal, authenticate_api_key, extract_api_key
 from ai_gateway.billing.pricing import PricedModel
 from ai_gateway.billing.provider_pricing import calculate_provider_cost
@@ -724,6 +725,7 @@ class WebSocketGatewayService:
         result: RelayResult | None = None
         route_health_finalized = False
         audit_terminal = False
+        tool_risk = ToolRiskCollector()
         try:
             principal = await authenticate_api_key(
                 extract_api_key(cast(Any, websocket)),
@@ -862,6 +864,8 @@ class WebSocketGatewayService:
 
             async def commit(direction: str, frame: Frame) -> None:
                 nonlocal affinity_bound
+                if direction == "upstream":
+                    tool_risk.safe_observe(frame)
                 try:
                     await billing_cycle.commit_frame(direction, frame)
                     if (
@@ -1041,6 +1045,7 @@ class WebSocketGatewayService:
                                 cost_amount=cost_amount,
                                 latency_ms=_elapsed_ms(started_at),
                                 metadata=_billing_audit_metadata(billing_cycle),
+                                tool_risk=tool_risk.summary(),
                             ),
                         )
                     else:
@@ -1061,6 +1066,7 @@ class WebSocketGatewayService:
                                 cost_amount=cost_amount,
                                 latency_ms=_elapsed_ms(started_at),
                                 metadata=_billing_audit_metadata(billing_cycle),
+                                tool_risk=tool_risk.summary(),
                             ),
                         )
 

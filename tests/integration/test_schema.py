@@ -266,6 +266,8 @@ def test_schema_contains_exact_tables_and_columns() -> None:
             "latency_ms",
             "first_token_ms",
             "error_code",
+            "tool_risk_level",
+            "tool_risk",
             "created_at",
             "completed_at",
         },

@@ -4,7 +4,7 @@ import base64
 import binascii
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import orjson
@@ -63,6 +63,8 @@ class RequestLogSummary(BaseModel):
     cost_amount: Decimal
     latency_ms: int | None
     first_token_ms: int | None
+    tool_risk_level: str | None
+    tool_risk: dict[str, Any] | None
     error_code: str | None
     created_at: UtcDatetime
     completed_at: UtcDatetime | None
@@ -106,6 +108,8 @@ _SUMMARY_COLUMNS = (
     RequestLog.latency_ms,
     RequestLog.first_token_ms,
     RequestLog.error_code,
+    RequestLog.tool_risk_level,
+    RequestLog.tool_risk,
     RequestLog.created_at,
     RequestLog.completed_at,
 )
@@ -147,6 +151,7 @@ async def list_request_logs(
     protocol_filter: Annotated[Protocol | None, Query(alias="protocol")] = None,
     created_from: datetime | None = None,
     created_to: datetime | None = None,
+    tool_risk_level: Literal["high", "critical", "none", "unscanned"] | None = None,
     cursor: str | None = None,
     page_size: PageSize = 50,
 ) -> RequestLogListResponse:
@@ -165,6 +170,12 @@ async def list_request_logs(
         created_from=created_from,
         created_to=created_to,
     )
+    if tool_risk_level is not None:
+        query = query.where(
+            RequestLog.tool_risk_level.is_(None)
+            if tool_risk_level == "unscanned"
+            else RequestLog.tool_risk_level == tool_risk_level
+        )
     if cursor is not None:
         cursor_created_at, cursor_id = _decode_cursor(cursor)
         query = query.where(

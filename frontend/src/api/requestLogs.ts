@@ -9,6 +9,7 @@ import type {
 } from './types'
 
 export interface RequestLogQuery {
+  toolRiskLevel?: 'high' | 'critical' | 'none' | 'unscanned'
   requestId?: string
   userId?: number
   apiKeyId?: number
@@ -25,6 +26,7 @@ export interface RequestLogQuery {
 }
 
 type RequestLogParams = Partial<{
+  tool_risk_level: string
   request_id: string
   user_id: number
   api_key_id: number
@@ -52,6 +54,7 @@ function isoTimestamp(value: string | undefined): string | undefined {
 
 function adminQueryParams(query: RequestLogQuery): RequestLogParams {
   const params: RequestLogParams = {}
+  if (query.toolRiskLevel) params.tool_risk_level = query.toolRiskLevel
   const requestId = nonEmpty(query.requestId)
   const requestedModel = nonEmpty(query.requestedModel)
   const resolvedModel = nonEmpty(query.resolvedModel)
@@ -77,6 +80,7 @@ function adminQueryParams(query: RequestLogQuery): RequestLogParams {
 
 function userQueryParams(query: RequestLogQuery): RequestLogParams {
   const params: RequestLogParams = {}
+  if (query.toolRiskLevel) params.tool_risk_level = query.toolRiskLevel
   const requestId = nonEmpty(query.requestId)
   const requestedModel = nonEmpty(query.requestedModel)
   const resolvedModel = nonEmpty(query.resolvedModel)

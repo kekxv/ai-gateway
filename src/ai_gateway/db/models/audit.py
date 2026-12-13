@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
     CHAR,
+    JSON,
     Boolean,
     DateTime,
     Enum,
@@ -34,6 +36,7 @@ class RequestLog(Base):
     __tablename__ = "request_logs"
     __table_args__ = (
         Index("ix_request_logs_created_at", "created_at"),
+        Index("ix_request_logs_tool_risk_created_at", "tool_risk_level", "created_at"),
         Index("ix_request_logs_model_created_at", "model_id", "created_at"),
         Index("ix_request_logs_requested_model_created_at", "requested_model", "created_at"),
         Index("ix_request_logs_resolved_model_created_at", "resolved_model", "created_at"),
@@ -112,6 +115,8 @@ class RequestLog(Base):
     )
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     first_token_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tool_risk_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    tool_risk: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     error_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

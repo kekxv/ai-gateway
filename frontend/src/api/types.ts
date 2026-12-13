@@ -814,7 +814,16 @@ export interface LedgerEntryResponse {
   created_at: string
 }
 
+export interface ToolRiskSummary {
+  version: number
+  level: 'none' | 'high' | 'critical'
+  incomplete: boolean
+  findings: { rule: string; level: 'high' | 'critical'; reason: string }[]
+}
+
 export interface RequestLogSummary {
+  tool_risk_level?: 'none' | 'high' | 'critical' | null
+  tool_risk?: ToolRiskSummary | null
   id: string
   user_id: number
   user_email: string

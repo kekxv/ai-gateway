@@ -46,6 +46,7 @@ import { sumDecimals } from '@/utils/decimal'
 import { formatDateTime, formatDuration, formatMoney } from '@/utils/format'
 
 interface FilterDraft {
+  toolRiskLevel: '' | 'high' | 'critical' | 'none' | 'unscanned'
   requestId: string
   userId: string | number
   apiKeyId: string | number
@@ -62,6 +63,7 @@ interface FilterDraft {
 const auth = useAuthStore()
 
 const filters = reactive<FilterDraft>({
+  toolRiskLevel: '',
   requestId: '',
   userId: '',
   apiKeyId: '',
@@ -154,6 +156,7 @@ function currentQuery(cursor: string | null): RequestLogQuery {
     const providerId = optionalInteger(filters.providerId)
     if (providerId !== undefined) query.providerId = providerId
   }
+  if (filters.toolRiskLevel !== '') query.toolRiskLevel = filters.toolRiskLevel
   if (filters.status !== '') query.status = filters.status
   if (filters.protocol !== '') query.protocol = filters.protocol
   if (cursor !== null) query.cursor = cursor
@@ -250,6 +253,7 @@ function clearFilters(): void {
   filters.resolvedModel = ''
   filters.providerId = ''
   filters.status = ''
+  filters.toolRiskLevel = ''
   filters.protocol = ''
   filters.createdFrom = ''
   filters.createdTo = ''
@@ -374,6 +378,10 @@ onBeforeUnmount(() => {
           </select>
         </label>
         <label>
+          <span>工具调用风险</span>
+          <select v-model="filters.toolRiskLevel" data-test="log-tool-risk" @change="applyFilters"><option value="">全部</option><option value="critical">严重风险</option><option value="high">高风险</option><option value="none">未命中规则</option><option value="unscanned">未检测</option></select>
+        </label>
+        <label>
           <span>状态</span>
           <select v-model="filters.status" data-test="log-status" @change="applyFilters">
             <option value="">全部状态</option>
@@ -457,6 +465,7 @@ onBeforeUnmount(() => {
               <th>令牌</th>
               <th>{{ auth.isAdmin ? '用户费用 / 成本费用' : '费用' }}</th>
               <th>延迟 / 首个令牌</th>
+              <th>工具调用风险</th>
               <th>错误代码</th>
               <th>创建时间</th>
               <th>操作</th>
@@ -521,6 +530,12 @@ onBeforeUnmount(() => {
                 <small v-if="auth.isAdmin">成本 {{ formatMoney((log as RequestLogSummary).cost_amount ?? '0') }}</small>
               </td>
               <td>{{ formatDuration(log.latency_ms) }} / {{ formatDuration(log.first_token_ms) }}</td>
+              <td class="tool-risk-cell">
+                <ElTag v-if="log.tool_risk_level === 'critical' || log.tool_risk_level === 'high'" :type="log.tool_risk_level === 'critical' ? 'danger' : 'warning'" data-test="tool-risk-badge">{{ log.tool_risk_level === 'critical' ? '严重风险' : '高风险' }}</ElTag>
+                <small v-else>{{ !log.tool_risk_level ? '未检测' : log.tool_risk?.incomplete ? '检测不完整' : '未命中规则' }}</small>
+                <small v-for="reason in [...new Set(log.tool_risk?.findings.map(item => item.reason) ?? [])]" :key="reason">{{ reason }}</small>
+                <small v-if="log.tool_risk?.incomplete && log.tool_risk_level !== 'none'">检测不完整</small>
+              </td>
               <td>{{ log.error_code ?? '—' }}</td>
               <td>{{ formatDateTime(log.created_at) }}</td>
               <td>
@@ -551,6 +566,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.tool-risk-cell { min-width: 10rem; max-width: 16rem; }
+.tool-risk-cell small { display: block; white-space: normal; overflow-wrap: anywhere; margin-top: .25rem; }
 .filter-panel,
 .log-panel {
   overflow: hidden;

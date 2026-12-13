@@ -681,3 +681,19 @@ describe('请求日志搜索与详情检查', () => {
     expect(document.body.textContent).not.toContain('<script>window.__unsafe = true</script>')
   })
 })
+
+it('列表标记工具风险、显示命中原因并传递风险筛选', async () => {
+  const risk = { version: 1, level: 'critical' as const, incomplete: false, findings: [{ rule: 'recursive_delete', level: 'critical' as const, reason: '删除根目录、系统目录或用户目录' }] }
+  const wrapper = await mountLogs([{ ...firstLog, tool_risk_level: 'critical', tool_risk: risk }])
+  expect(wrapper.get('[data-test="tool-risk-badge"]').text()).toBe('严重风险')
+  expect(wrapper.text()).toContain('删除根目录、系统目录或用户目录')
+  let riskFilter: string | null = null
+  server.use(http.get('/admin/request-logs', ({ request }) => {
+    riskFilter = new URL(request.url).searchParams.get('tool_risk_level')
+    return HttpResponse.json({ items: [], next_cursor: null })
+  }))
+  await wrapper.get('[data-test="log-tool-risk"]').setValue('critical')
+  await flushPromises()
+  expect(riskFilter).toBe('critical')
+  wrapper.unmount()
+})
