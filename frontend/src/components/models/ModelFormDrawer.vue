@@ -32,6 +32,11 @@ import type {
   ModelType,
   ModelUpdate,
 } from '@/api/types'
+import {
+  findProviderModelPricePreset,
+  PROVIDER_MODEL_PRICE_PRESETS,
+  type ProviderModelPricePreset,
+} from '@/data/provider-model-price-presets'
 
 interface PriceTierRow {
   key: number
@@ -92,6 +97,8 @@ const cacheReadPrice = ref('0')
 const cacheWritePrice = ref('0')
 const cacheWrite30mPrice = ref('')
 const cacheWrite12hPrice = ref('')
+const selectedPricePresetId = ref('')
+const selectedPriceVariantId = ref('')
 const priceMultiplier = ref(1.0)
 const enabled = ref(true)
 const priceTiers = ref<PriceTierRow[]>([])
@@ -110,6 +117,16 @@ const weekdayLabels = ['周一', '周二', '周三', '周四', '周五', '周六
 
 const editing = computed(() => props.model !== null)
 const drawerTitle = computed(() => (editing.value ? '编辑模型' : '新建模型'))
+const matchingPricePreset = computed(() => findProviderModelPricePreset(canonicalName.value))
+const selectedPricePreset = computed(() => PROVIDER_MODEL_PRICE_PRESETS.find(item => item.id === selectedPricePresetId.value))
+const selectedPriceVariants = computed(() => selectedPricePreset.value?.variants ?? [])
+
+watch(selectedPricePresetId, id => {
+  const preset = PROVIDER_MODEL_PRICE_PRESETS.find(item => item.id === id)
+  selectedPriceVariantId.value = preset?.variants?.find(item => item.id === 'standard')?.id
+    ?? preset?.variants?.[0]?.id
+    ?? ''
+})
 
 function responseModelTypes(model: ModelResponse): ModelType[] {
   return model.model_types?.length ? model.model_types : [model.model_type ?? 'text']
@@ -235,6 +252,8 @@ function clearDraft(): void {
   cacheWritePrice.value = '0'
   cacheWrite30mPrice.value = ''
   cacheWrite12hPrice.value = ''
+  selectedPricePresetId.value = ''
+  selectedPriceVariantId.value = ''
   priceMultiplier.value = 1.0
   enabled.value = true
   priceTiers.value = []
@@ -258,6 +277,8 @@ function resetForm(): void {
   cacheWritePrice.value = normalizeDecimalInput(model?.cache_write_price_per_million ?? '0')
   cacheWrite30mPrice.value = model?.cache_write_30m_price_per_million == null ? '' : normalizeDecimalInput(model.cache_write_30m_price_per_million)
   cacheWrite12hPrice.value = model?.cache_write_12h_price_per_million == null ? '' : normalizeDecimalInput(model.cache_write_12h_price_per_million)
+  selectedPricePresetId.value = ''
+  selectedPriceVariantId.value = ''
   priceMultiplier.value = Number(model?.price_multiplier ?? 1.0)
   enabled.value = model?.enabled ?? true
   priceTiers.value =
@@ -292,6 +313,60 @@ function resetForm(): void {
       error: '',
     })) ?? []
   resetErrors()
+}
+
+function applyPricePreset(preset: ProviderModelPricePreset): void {
+  const variant = preset.variants?.find(item => item.id === selectedPriceVariantId.value)
+    ?? preset.variants?.find(item => item.id === 'standard')
+    ?? preset.variants?.[0]
+  const prices = variant?.prices ?? preset
+  inputPrice.value = prices.input_price_per_million ?? '0'
+  outputPrice.value = prices.output_price_per_million ?? '0'
+  cacheReadPrice.value = prices.cache_read_price_per_million ?? '0'
+  cacheWritePrice.value = prices.cache_write_price_per_million ?? '0'
+  cacheWrite30mPrice.value = prices.cache_write_30m_price_per_million ?? ''
+  cacheWrite12hPrice.value = prices.cache_write_12h_price_per_million ?? ''
+
+  const longInput = prices.long_context_input_price_per_million
+  if (longInput != null) {
+    const limit = preset.short_context_max_tokens ?? 272000
+    const longPrice = (key: 'input_price_per_million' | 'output_price_per_million' | 'cache_read_price_per_million' | 'cache_write_price_per_million') =>
+      prices[`long_context_${key}`] ?? prices[key] ?? '0'
+    priceTiers.value = [
+      {
+        key: nextTierKey++, maxInputValue: limit % TOKENS_PER_K === 0 ? limit / TOKENS_PER_K : limit,
+        maxInputUnit: limit % TOKENS_PER_K === 0 ? 'k' : 'token',
+        inputPrice: prices.input_price_per_million ?? '0',
+        outputPrice: prices.output_price_per_million ?? '0',
+        cacheReadPrice: prices.cache_read_price_per_million ?? '0',
+        cacheWritePrice: prices.cache_write_price_per_million ?? '0',
+        cacheWrite30mPrice: prices.cache_write_30m_price_per_million ?? '',
+        cacheWrite12hPrice: prices.cache_write_12h_price_per_million ?? '', error: '',
+      },
+      {
+        key: nextTierKey++, maxInputValue: null, maxInputUnit: 'k',
+        inputPrice: longPrice('input_price_per_million'),
+        outputPrice: longPrice('output_price_per_million'),
+        cacheReadPrice: longPrice('cache_read_price_per_million'),
+        cacheWritePrice: longPrice('cache_write_price_per_million'),
+        cacheWrite30mPrice: prices.long_context_cache_write_30m_price_per_million ?? '',
+        cacheWrite12hPrice: prices.long_context_cache_write_12h_price_per_million ?? '', error: '',
+      },
+    ]
+  } else {
+    priceTiers.value = []
+  }
+  selectedPricePresetId.value = preset.id
+}
+
+function applyMatchingPricePreset(): void {
+  if (matchingPricePreset.value) {
+    selectedPricePresetId.value = matchingPricePreset.value.id
+    selectedPriceVariantId.value = matchingPricePreset.value.variants?.find(item => item.id === 'standard')?.id
+      ?? matchingPricePreset.value.variants?.[0]?.id
+      ?? ''
+    applyPricePreset(matchingPricePreset.value)
+  }
 }
 
 watch(
@@ -615,6 +690,27 @@ function submitForm(): void {
 
     <ElForm :disabled="submitting" label-position="top" @submit.prevent="submitForm">
       <div ref="formContent">
+        <section class="price-preset-panel" aria-label="价格匹配">
+          <div>
+            <strong>{{ matchingPricePreset ? `识别到 ${matchingPricePreset.provider} ${matchingPricePreset.model}` : '按公共模型名称匹配公开价格' }}</strong>
+            <p>自动匹配会填入基础价格；如果官方单独列出长上下文价格，也会创建对应的分段价格。</p>
+            <p v-if="selectedPricePreset?.note">{{ selectedPricePreset.note }}</p>
+          </div>
+          <div class="price-preset-controls">
+            <select v-model="selectedPricePresetId" data-test="model-price-preset">
+              <option value="">选择价格预设…</option>
+              <optgroup v-for="brand in [...new Set(PROVIDER_MODEL_PRICE_PRESETS.map(item => item.provider))]" :key="brand" :label="brand">
+                <option v-for="item in PROVIDER_MODEL_PRICE_PRESETS.filter(value => value.provider === brand)" :key="item.id" :value="item.id">{{ item.model }}</option>
+              </optgroup>
+            </select>
+            <select v-if="selectedPriceVariants.length" v-model="selectedPriceVariantId" data-test="model-price-variant" aria-label="计价模式">
+              <option v-for="variant in selectedPriceVariants" :key="variant.id" :value="variant.id">{{ variant.label }}</option>
+            </select>
+            <ElButton size="small" :disabled="!matchingPricePreset" data-test="auto-match-model-price" @click="applyMatchingPricePreset">自动匹配</ElButton>
+            <ElButton size="small" plain :disabled="!selectedPricePreset" data-test="apply-model-price-preset" @click="selectedPricePreset && applyPricePreset(selectedPricePreset)">应用预设</ElButton>
+          </div>
+          <a v-if="selectedPricePreset" :href="selectedPricePreset.source" target="_blank" rel="noopener noreferrer">查看价格来源 ↗</a>
+        </section>
         <div class="form-grid">
           <ElFormItem
             data-validation="model-canonical-name"
@@ -887,6 +983,21 @@ function submitForm(): void {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 1rem;
 }
+
+.price-preset-panel {
+  display: grid;
+  gap: .65rem;
+  margin-bottom: 1rem;
+  padding: .85rem;
+  background: linear-gradient(135deg, #f6f9ff, #fbfdff);
+  border: 1px solid #dfe8fa;
+  border-radius: .7rem;
+}
+
+.price-preset-panel p { margin: .25rem 0 0; color: var(--gateway-muted); font-size: .8rem; line-height: 1.45; }
+.price-preset-controls { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.price-preset-controls select { flex: 1 1 12rem; min-width: 0; height: 2rem; padding: 0 .5rem; border: 1px solid #d6deea; border-radius: .5rem; background: white; color: var(--gateway-text); }
+.price-preset-panel > a { width: fit-content; color: #1d4ed8; font-size: .75rem; text-decoration: none; }
 
 .model-type-checkboxes {
   display: flex;

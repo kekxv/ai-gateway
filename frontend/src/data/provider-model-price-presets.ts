@@ -561,6 +561,18 @@ export const PROVIDER_MODEL_PRICE_PRESETS: ProviderModelPricePreset[] = [
   preset('xai-grok-4', 'xAI Grok', 'Grok 4', ['grok-4'], rate('2', '6'), xai),
 ]
 
+export function findProviderModelPricePreset(value: string): ProviderModelPricePreset | undefined {
+  const modelName = value.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+  if (!modelName) return undefined
+  return PROVIDER_MODEL_PRICE_PRESETS.flatMap(item => item.aliases.map(alias => ({
+    item,
+    alias: alias.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+  })))
+    .filter(({ alias }) => modelName === alias || new RegExp(`^${alias}-\\d{4}-\\d{2}-\\d{2}$`).test(modelName))
+    .sort((left, right) => right.alias.length - left.alias.length)[0]?.item
+}
+
 export const PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT = '2026-12-13'
 
 const astraAudioPreset = PROVIDER_MODEL_PRICE_PRESETS.find(item => item.id === 'openai-gpt-6-3-astra')

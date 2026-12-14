@@ -251,6 +251,29 @@ describe('模型管理', () => {
     expect(wrapper.text()).not.toContain('内部价格')
     wrapper.unmount()
   })
+  it('模型价格匹配按模式自动填入短长上下文阶梯报价', async () => {
+    const wrapper = mount(ModelFormDrawer, { props: { modelValue: true, model: null, submitting: false } })
+    await flushPromises()
+    await wrapper.get('[data-test="model-canonical-name"]').setValue('gpt-6.3-astra')
+    await wrapper.get('[data-test="model-display-name"]').setValue('GPT-6.3 Astra')
+    await wrapper.get('[data-test="auto-match-model-price"]').trigger('click')
+    expect((wrapper.get('[data-validation="model-input-price"] input').element as HTMLInputElement).value).toBe('8')
+    expect((wrapper.get('[data-validation="model-output-price"] input').element as HTMLInputElement).value).toBe('40')
+    expect(wrapper.findAll('[data-test^="model-tier-input-"]')).toHaveLength(2)
+    expect((wrapper.get('[data-test="model-tier-limit-0"] input').element as HTMLInputElement).value).toBe('272')
+    expect((wrapper.get('[data-test="model-tier-input-1"]').element as HTMLInputElement).value).toBe('16')
+    await wrapper.get('[data-test="model-price-variant"]').setValue('fast')
+    await wrapper.get('[data-test="apply-model-price-preset"]').trigger('click')
+    expect((wrapper.get('[data-validation="model-input-price"] input').element as HTMLInputElement).value).toBe('16')
+    expect((wrapper.get('[data-test="model-tier-input-1"]').element as HTMLInputElement).value).toBe('32')
+    await wrapper.get('[data-test="model-submit"]').trigger('click')
+    const payload = wrapper.emitted('submit')?.[0]?.[0] as { price_tiers?: Array<{ max_input_tokens: number | null; input_price_per_million: string }> }
+    expect(payload.price_tiers).toEqual([
+      expect.objectContaining({ max_input_tokens: 272000, input_price_per_million: '16' }),
+      expect.objectContaining({ max_input_tokens: null, input_price_per_million: '32' }),
+    ])
+    wrapper.unmount()
+  })
   it('通过独立懒加载路由提供模型页面', async () => {
     const shellRoute = routes.find((route) => route.path === '/')
     const modelRoute = shellRoute?.children?.find((route) => route.name === 'models')
