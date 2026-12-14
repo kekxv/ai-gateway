@@ -101,9 +101,7 @@ def select_time_price_rule(
             )
             and rule.start_time <= local.time() < rule.end_time
             and (
-                input_length is None
-                or max_input_tokens is None
-                or input_length <= max_input_tokens
+                input_length is None or max_input_tokens is None or input_length <= max_input_tokens
             )
         ):
             matching_rules.append(rule)

@@ -247,18 +247,18 @@ def test_context_and_time_prices_are_selected_together_for_costs() -> None:
 
     short_context = CanonicalUsage(272_000, 0, 0)
     long_context = CanonicalUsage(272_001, 0, 0)
-    assert calculate_cost(
-        model, short_context, at=datetime(2026, 8, 17, 1, tzinfo=UTC)
-    ) == Decimal("0.54400000")
-    assert calculate_cost(
-        model, long_context, at=datetime(2026, 8, 17, 1, tzinfo=UTC)
-    ) == Decimal("2.17600800")
+    assert calculate_cost(model, short_context, at=datetime(2026, 8, 17, 1, tzinfo=UTC)) == Decimal(
+        "0.54400000"
+    )
+    assert calculate_cost(model, long_context, at=datetime(2026, 8, 17, 1, tzinfo=UTC)) == Decimal(
+        "2.17600800"
+    )
     assert calculate_cost(
         model, short_context, at=datetime(2026, 8, 17, 15, tzinfo=UTC)
     ) == Decimal("0.27200000")
-    assert calculate_cost(
-        model, long_context, at=datetime(2026, 8, 17, 15, tzinfo=UTC)
-    ) == Decimal("1.08800400")
+    assert calculate_cost(model, long_context, at=datetime(2026, 8, 17, 15, tzinfo=UTC)) == Decimal(
+        "1.08800400"
+    )
 
 
 def test_lifetime_zero_prices_and_legacy_remainder_are_not_double_charged() -> None:
