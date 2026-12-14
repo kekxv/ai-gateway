@@ -611,6 +611,31 @@ describe('请求日志搜索与详情检查', () => {
     wrapper.unmount()
   })
 
+  it('缓存写入拆分说明收在缓存用量卡片内，不游离在卡片网格中', async () => {
+    server.use(
+      http.get('/admin/request-logs', () =>
+        HttpResponse.json({ items: [firstLog], next_cursor: null }),
+      ),
+      http.get('/admin/request-logs/:requestId', () => HttpResponse.json({
+        ...detail,
+        cache_write_tokens_30m: 12,
+        cache_write_tokens_12h: 34,
+      })),
+    )
+    const wrapper = mountRequestLogs()
+    await flushPromises()
+    await wrapper.get(`[data-test="inspect-log-${firstLog.id}"]`).trigger('click')
+    await flushPromises()
+
+    const tokenGrid = document.body.querySelector('.token-grid')
+    const breakdown = tokenGrid?.querySelector('[data-test="cache-write-undifferentiated"]')
+    expect(breakdown?.parentElement?.classList.contains('token-card')).toBe(true)
+    expect(tokenGrid?.querySelectorAll(':scope > .token-card')).toHaveLength(3)
+    expect(breakdown?.textContent).toContain('缓存写入（未区分时长）')
+    expect(breakdown?.textContent).toContain('77')
+    wrapper.unmount()
+  })
+
   it('JsonViewer 提供换行 JSON 和复制按钮而不把内容写入通知', async () => {
     const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue()
     Object.defineProperty(navigator, 'clipboard', {

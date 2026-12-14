@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { cacheWriteBreakdown } from '@/utils/cache'
+import { unknownCacheWriteTokens } from '@/utils/cache'
 import { defineAsyncComponent, computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   Calendar,
@@ -384,8 +384,8 @@ const riskCallViews = computed(() => (detail.value?.tool_risk?.calls ?? []).map(
             </div>
             <div class="token-row"><span class="token-label">缓存写入（30 分钟）</span><span class="token-value">{{ detail.cache_write_tokens_30m == null ? '历史记录未区分' : detail.cache_write_tokens_30m }}</span></div>
             <div class="token-row"><span class="token-label">缓存写入（12 小时）</span><span class="token-value">{{ detail.cache_write_tokens_12h == null ? '历史记录未区分' : detail.cache_write_tokens_12h }}</span></div>
+            <div class="token-row" data-test="cache-write-undifferentiated"><span class="token-label">缓存写入（未区分时长）</span><span class="token-value">{{ unknownCacheWriteTokens(detail.cache_write_tokens, detail.cache_write_tokens_30m, detail.cache_write_tokens_12h) }}</span></div>
           </div>
-          <p>{{ cacheWriteBreakdown(detail.cache_write_tokens, detail.cache_write_tokens_30m, detail.cache_write_tokens_12h) }}</p>
           <div class="token-card token-summary">
             <div class="token-row">
               <span class="token-label">用量来源</span>
