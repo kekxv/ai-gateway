@@ -20,7 +20,7 @@ def test_database_guard_accepts_configured_gateway_test_schema(test_engine: Asyn
             database_url,
             "mysql+asyncmy://gateway:gateway@127.0.0.1:3306/gateway",
         )
-        == "gateway_test"
+        == test_engine.url.database
     )
 
 

@@ -403,7 +403,7 @@ def _selected_group_ratio(
         raise PriceGroupNotFoundError(
             f"Upstream does not publish a ratio for group {group!r} (listed groups: {listed})"
         )
-    if ratio <= 0:
+    if ratio < 0:
         raise PriceGroupNotFoundError(
             f"Upstream reported an unusable ratio for group {group!r}: {ratio}"
         )
@@ -639,7 +639,7 @@ def _protocol_headers(
 
 def _quantize_multiplier(value: Decimal) -> Decimal | None:
     quantized = value.quantize(_MULTIPLIER_QUANTUM, rounding=ROUND_HALF_UP)
-    if quantized <= 0 or quantized > _MULTIPLIER_LIMIT:
+    if value < 0 or quantized > _MULTIPLIER_LIMIT:
         return None
     return quantized
 

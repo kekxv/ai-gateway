@@ -39,6 +39,7 @@ from ai_gateway.catalog.schemas import (
     Price,
     PriceMultiplier,
     ProviderBalanceConfigInput,
+    ProviderCostMultiplier,
     ProviderCredentialObject,
     ProviderModelCreate,
     ResponsesWebsocketUrl,
@@ -120,7 +121,7 @@ class CatalogProvider(BaseModel):
     enabled: bool = True
     auto_load_models: bool = False
     model_sync_interval_seconds: int = Field(ge=1)
-    cost_multiplier: PriceMultiplier = Decimal("1.00")
+    cost_multiplier: ProviderCostMultiplier = Decimal("1.00")
     public_multiplier: PriceMultiplier = Decimal("1.00")
     balance_query_type: BalanceQueryType | None = None
     balance_config: ProviderBalanceConfigInput | None = Field(

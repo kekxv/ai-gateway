@@ -50,13 +50,13 @@ async def test_provider_dual_multiplier_comprehensive_flow(
     assert update_response.json()["cost_multiplier"] == "1.50"
     assert update_response.json()["public_multiplier"] == "2.00"
 
-    # 4. Update to boundary value 0.10
+    # 4. Update to the minimum cost multiplier, zero
     update_response = await admin_client.patch(
         f"/admin/providers/{provider_id}",
-        json={"cost_multiplier": "0.10"},
+        json={"cost_multiplier": "0.00"},
     )
     assert update_response.status_code == 200
-    assert update_response.json()["cost_multiplier"] == "0.10"
+    assert update_response.json()["cost_multiplier"] == "0.00"
     assert update_response.json()["public_multiplier"] == "2.00"
 
     # 5. Update to boundary value 10.00
@@ -67,10 +67,10 @@ async def test_provider_dual_multiplier_comprehensive_flow(
     assert update_response.status_code == 200
     assert update_response.json()["cost_multiplier"] == "10.00"
 
-    # 6. Validation rejects 0.09
+    # 6. Validation rejects negative cost multipliers
     update_response = await admin_client.patch(
         f"/admin/providers/{provider_id}",
-        json={"cost_multiplier": "0.09"},
+        json={"cost_multiplier": "-0.01"},
     )
     assert update_response.status_code == 422
 

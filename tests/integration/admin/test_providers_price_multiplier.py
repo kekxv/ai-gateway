@@ -86,12 +86,12 @@ async def test_update_provider_price_multiplier(
 async def test_create_provider_validates_price_multiplier_too_low(
     admin_client: AsyncClient,
 ) -> None:
-    """Create provider rejects price_multiplier below 0.10."""
+    """The legacy cost multiplier field must still reject negative values."""
     payload = {
         "name": "invalid-low",
         "credential": {"api_key": "test"},
         "enabled": True,
-        "price_multiplier": "0.05",
+        "price_multiplier": "-0.01",
         "protocols": [],
     }
     response = await admin_client.post("/admin/providers", json=payload)
@@ -116,13 +116,13 @@ async def test_create_provider_validates_price_multiplier_too_high(
 async def test_update_provider_validates_price_multiplier_too_low(
     admin_client: AsyncClient,
 ) -> None:
-    """Update provider rejects price_multiplier below 0.10."""
+    """The legacy cost multiplier field must still reject negative values."""
     created = await _create_provider(admin_client, price_multiplier="1.00")
     provider_id = created["id"]
 
     response = await admin_client.patch(
         f"/admin/providers/{provider_id}",
-        json={"price_multiplier": "0.05"},
+        json={"price_multiplier": "-0.01"},
     )
     assert response.status_code == 422
 
@@ -153,17 +153,17 @@ async def test_create_provider_price_multiplier_optional(
 async def test_update_provider_price_multiplier_boundary_values(
     admin_client: AsyncClient,
 ) -> None:
-    """Update provider accepts boundary values 0.10 and 10.00."""
+    """Update provider accepts boundary values 0.00 and 10.00."""
     created = await _create_provider(admin_client, price_multiplier="1.00")
     provider_id = created["id"]
 
     # Lower boundary
     response = await admin_client.patch(
         f"/admin/providers/{provider_id}",
-        json={"price_multiplier": "0.10"},
+        json={"price_multiplier": "0.00"},
     )
     assert response.status_code == 200
-    assert response.json()["cost_multiplier"] == "0.10"
+    assert response.json()["cost_multiplier"] == "0.00"
 
     # Upper boundary
     response = await admin_client.patch(

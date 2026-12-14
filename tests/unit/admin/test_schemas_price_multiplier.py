@@ -7,14 +7,38 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
+from ai_gateway.admin.configuration import CatalogProvider
 from ai_gateway.catalog.schemas import (
     ModelCreate,
     ModelPriceTierInput,
     ModelResponse,
     ModelUpdate,
+    ProviderCreate,
     ProviderResponse,
     ProviderUpdate,
 )
+
+
+@pytest.mark.parametrize("value", ["0", "0.01", "0.09", "10"])
+def test_provider_create_update_and_catalog_accept_nonnegative_cost_multiplier(value) -> None:
+    for schema, fields in (
+        (ProviderCreate, {"name": "charity"}),
+        (ProviderUpdate, {}),
+        (CatalogProvider, {"name": "charity", "model_sync_interval_seconds": 3600}),
+    ):
+        payload = schema.model_validate({**fields, "cost_multiplier": value})
+        assert payload.cost_multiplier == Decimal(value)
+
+
+@pytest.mark.parametrize("value", ["-0.01", "10.01"])
+def test_provider_create_update_and_catalog_reject_invalid_cost_multiplier(value) -> None:
+    for schema, fields in (
+        (ProviderCreate, {"name": "charity"}),
+        (ProviderUpdate, {}),
+        (CatalogProvider, {"name": "charity", "model_sync_interval_seconds": 3600}),
+    ):
+        with pytest.raises(ValidationError):
+            schema.model_validate({**fields, "cost_multiplier": value})
 
 
 class TestModelCachePrices:
@@ -204,15 +228,12 @@ class TestProviderUpdatePriceMultiplier:
         assert update.public_multiplier is None
 
     def test_provider_update_validates_range(self) -> None:
-        """ProviderUpdate should validate price_multiplier range [0.10, 10.00]."""
+        """Cost multipliers allow zero while public multipliers remain positive."""
         # Valid boundary values
+        ProviderUpdate(cost_multiplier=Decimal("0"))
         ProviderUpdate(cost_multiplier=Decimal("0.10"))
         ProviderUpdate(public_multiplier=Decimal("1.00"))
         ProviderUpdate(public_multiplier=Decimal("10.00"))
-
-        # Invalid below lower bound
-        with pytest.raises(ValidationError):
-            ProviderUpdate(cost_multiplier=Decimal("0.09"))
 
         # Invalid above upper bound
         with pytest.raises(ValidationError):
@@ -221,6 +242,10 @@ class TestProviderUpdatePriceMultiplier:
         # Invalid negative
         with pytest.raises(ValidationError):
             ProviderUpdate(cost_multiplier=Decimal("-1.00"))
+
+        # Public multipliers retain their existing minimum.
+        with pytest.raises(ValidationError):
+            ProviderUpdate(public_multiplier=Decimal("0"))
 
 
 class TestModelUpdatePriceMultiplier:

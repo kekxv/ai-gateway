@@ -183,8 +183,8 @@ class TestMultiplierInstantiation:
         assert model.price_multiplier == Decimal("0.75")
 
     def test_provider_cost_multiplier_accepts_decimal_range(self) -> None:
-        """Provider.cost_multiplier should accept the full spec range 0.10..10.00."""
-        for value in (Decimal("0.10"), Decimal("1.00"), Decimal("10.00")):
+        """Provider.cost_multiplier should accept the full spec range 0.00..10.00."""
+        for value in (Decimal("0.00"), Decimal("0.10"), Decimal("1.00"), Decimal("10.00")):
             provider = Provider(
                 name=f"prov-cost-{value}",
                 credential_encrypted=b"dummy",

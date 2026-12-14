@@ -213,9 +213,11 @@ def _new_api_pricing_handler(request: httpx.Request) -> httpx.Response:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("group_ratio", ["0.25", "0"])
 async def test_price_sync_fills_empty_prices_and_updates_cost_multiplier(
     session: AsyncSession,
     price_settings: Settings,
+    group_ratio: str,
 ) -> None:
     admin = _admin(price_settings)
     provider = _provider(
@@ -235,7 +237,15 @@ async def test_price_sync_fills_empty_prices_and_updates_cost_multiplier(
     session.add_all([admin, provider, fillable, configured, fixed])
     await session.flush()
 
-    async with _api(session, price_settings, admin, _new_api_pricing_handler) as (client, _factory):
+    def pricing_handler(request: httpx.Request) -> httpx.Response:
+        response = _new_api_pricing_handler(request)
+        if request.url.path == "/api/pricing":
+            payload = response.json()
+            payload["group_ratio"]["svip"] = float(group_ratio)
+            return httpx.Response(200, json=payload, request=request)
+        return response
+
+    async with _api(session, price_settings, admin, pricing_handler) as (client, _factory):
         response = await client.post(
             f"/admin/providers/{provider.id}/sync-model-prices",
             json={"group": "svip"},
@@ -245,8 +255,8 @@ async def test_price_sync_fills_empty_prices_and_updates_cost_multiplier(
         body = response.json()
 
         assert body["group"] == "svip"
-        assert body["group_ratio"] == "0.25"
-        assert body["cost_multiplier"] == "0.25"
+        assert Decimal(body["group_ratio"]) == Decimal(group_ratio)
+        assert Decimal(body["cost_multiplier"]) == Decimal(group_ratio)
         assert body["cost_multiplier_updated"] is True
         assert body["upstream_models"] == 3
         assert body["updated"] == 1
@@ -269,7 +279,7 @@ async def test_price_sync_fills_empty_prices_and_updates_cost_multiplier(
         assert Decimal(rows["dall-e-3"]["upstream_fixed_price"]) == Decimal("0.04")
 
         fetched = await client.get(f"/admin/providers/{provider.id}")
-        assert fetched.json()["cost_multiplier"] == "0.25"
+        assert Decimal(fetched.json()["cost_multiplier"]) == Decimal(group_ratio)
         assert fetched.json()["public_multiplier"] == "1.00"
 
         model = await client.get(f"/admin/models/{fillable.id}")

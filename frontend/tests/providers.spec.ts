@@ -143,6 +143,44 @@ async function confirmSelectedModels(wrapper: VueWrapper): Promise<void> {
 }
 
 describe('供应商与协议管理', () => {
+  it('供应商成本倍率允许设置为零，公开倍率仍有正数下限', async () => {
+    const wrapper = mount(ProviderFormDrawer, {
+      props: { modelValue: true, provider: null, submitting: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    const costInput = wrapper.get('[data-test="provider-cost-multiplier"] input')
+    await wrapper.get('[data-test="provider-name"]').setValue('公益站点')
+    await wrapper.get('[data-test="protocol-base-url-0"]').setValue('https://charity.example/v1')
+    await costInput.setValue('0')
+    await costInput.trigger('blur')
+    await wrapper.get('[data-test="provider-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toMatchObject({ cost_multiplier: 0, public_multiplier: 1 })
+    expect(wrapper.get('[data-test="provider-public-multiplier"] input').attributes('min')).toBe('0.1')
+    wrapper.unmount()
+  })
+
+  it.each([0, '0.00'])('编辑供应商时保留零成本倍率 %s', async (costMultiplier) => {
+    const wrapper = mount(ProviderFormDrawer, {
+      props: {
+        modelValue: true,
+        provider: { ...providerFixture, cost_multiplier: costMultiplier },
+        submitting: false,
+      },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    expect((wrapper.get('[data-test="provider-cost-multiplier"] input').element as HTMLInputElement).value).toBe('0.00')
+    await wrapper.get('[data-test="provider-name"]').setValue('公益供应商新名称')
+    await wrapper.get('[data-test="provider-submit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({ name: '公益供应商新名称' })
+    wrapper.unmount()
+  })
+
   it('默认以列表展示供应商，并可切换为卡片展示', async () => {
     localStorage.removeItem('gateway.providers.view')
     const wrapper = await mountProviders()

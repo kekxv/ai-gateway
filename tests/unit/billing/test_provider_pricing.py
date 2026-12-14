@@ -92,7 +92,8 @@ def test_long_context_peak_rate_precedes_long_standard_and_cross_midnight_works(
     ) == Decimal("0.00360000")
 
 
-def test_actual_supplier_cost_does_not_use_public_model_multiplier():
+@pytest.mark.parametrize("multiplier, expected", [("0.5", "0.00004500"), ("0", "0")])
+def test_actual_supplier_cost_does_not_use_public_model_multiplier(multiplier, expected):
     public = SimpleNamespace(
         input_price_per_million=Decimal("10"),
         output_price_per_million=Decimal("20"),
@@ -100,7 +101,7 @@ def test_actual_supplier_cost_does_not_use_public_model_multiplier():
         cache_write_price_per_million=Decimal("0"),
         price_multiplier=Decimal("3"),
     )
-    provider = SimpleNamespace(public_multiplier=Decimal("2"), cost_multiplier=Decimal("0.5"))
+    provider = SimpleNamespace(public_multiplier=Decimal("2"), cost_multiplier=Decimal(multiplier))
     customer, supplier = _settlement_costs(
         model=public,
         usage=CanonicalUsage(10, 10),
@@ -110,7 +111,26 @@ def test_actual_supplier_cost_does_not_use_public_model_multiplier():
         provider_model=pricing(),
     )
     assert customer == Decimal("0.00180000")
-    assert supplier == Decimal("0.00004500")
+    assert supplier == Decimal(expected)
+
+
+def test_zero_supplier_multiplier_keeps_legacy_fallback_cost_zero():
+    public = SimpleNamespace(
+        input_price_per_million=Decimal("10"),
+        output_price_per_million=Decimal("20"),
+        cache_read_price_per_million=Decimal("0"),
+        cache_write_price_per_million=Decimal("0"),
+        price_multiplier=Decimal("3"),
+    )
+    customer, supplier = _settlement_costs(
+        model=public,
+        usage=CanonicalUsage(10, 10),
+        cost=None,
+        cost_amount=None,
+        provider=SimpleNamespace(public_multiplier=Decimal("2"), cost_multiplier=Decimal("0")),
+    )
+    assert customer == Decimal("0.00180000")
+    assert supplier == Decimal("0")
 
 
 @pytest.mark.parametrize("changes", [{"pricing_unit": "points"}, {"input_price_per_million": None}])

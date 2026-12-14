@@ -847,14 +847,14 @@ function submitForm(): void {
             <ElInputNumber
               v-model="costMultiplier"
               data-test="provider-cost-multiplier"
-              :min="0.10"
+              :min="0"
               :max="10.00"
               :step="0.1"
               :precision="2"
               controls-position="right"
             />
             <div class="form-help">
-              用于计算平台实际成本（0.10 ~ 10.00）
+              用于计算平台实际成本（0 ~ 10.00）；公益站点可设为 0，实际成本计为 0。
             </div>
           </ElFormItem>
           <ElFormItem

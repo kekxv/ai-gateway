@@ -83,6 +83,9 @@ Price = Annotated[Decimal, Field(ge=0, max_digits=20, decimal_places=8)]
 PriceMultiplier = Annotated[
     Decimal, Field(ge=Decimal("0.10"), le=Decimal("10.00"), max_digits=20, decimal_places=8)
 ]
+ProviderCostMultiplier = Annotated[
+    Decimal, Field(ge=Decimal("0.00"), le=Decimal("10.00"), max_digits=20, decimal_places=8)
+]
 RoutingStrategy = Literal["weighted_random"]
 BalancePath = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
 BalanceText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
@@ -141,7 +144,7 @@ class ProviderCreate(BaseModel):
     auto_load_models: bool = False
     model_sync_interval_seconds: int | None = Field(default=None, ge=1)
     protocols: list[ProviderProtocolInput] = Field(default_factory=list)
-    cost_multiplier: PriceMultiplier = Decimal("1.00")
+    cost_multiplier: ProviderCostMultiplier = Decimal("1.00")
     public_multiplier: PriceMultiplier = Decimal("1.00")
     balance_query_type: BalanceQueryType | None = None
     balance_config: ProviderBalanceConfigInput | None = None
@@ -165,7 +168,7 @@ class ProviderUpdate(BaseModel):
     auto_load_models: bool | None = None
     model_sync_interval_seconds: int | None = Field(default=None, ge=1)
     protocols: list[ProviderProtocolInput] | None = None
-    cost_multiplier: PriceMultiplier | None = None
+    cost_multiplier: ProviderCostMultiplier | None = None
     public_multiplier: PriceMultiplier | None = None
     balance_query_type: BalanceQueryType | None = None
     balance_config: ProviderBalanceConfigInput | None = None
