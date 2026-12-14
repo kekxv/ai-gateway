@@ -81,18 +81,28 @@ function openAiVariant(id: string, label: string, values: OpenAIPrice): OpenAIPr
 function openAiPreset(
   id: string, model: string, aliases: string[], variants: OpenAIPriceVariant[], note?: string,
 ): ProviderModelPricePreset {
-  const standard = variants.find(variant => variant.id === 'standard-short') ?? variants[0]
-  if (!standard) throw new Error(`OpenAI preset ${id} has no pricing variants`)
-  const long = variants.find(variant => variant.id === 'standard-long')
-  const values = { ...standard.prices }
-  if (long) {
+  const modes: ProviderModelPriceVariant[] = []
+  for (const variant of variants) {
+    const id = variant.id.replace(/-(?:short|long)$/, '')
+    if (modes.some(mode => mode.id === id)) continue
+    const short = variants.find(value => value.id === `${id}-short`)
+      ?? variants.find(value => value.id === id)
+    if (!short) continue
+    const long = variants.find(value => value.id === `${id}-long`)
+    const prices = { ...short.prices }
     for (const key of [
       'input_price_per_million', 'output_price_per_million', 'cache_read_price_per_million',
       'cache_write_price_per_million', 'cache_write_30m_price_per_million',
       'cache_write_12h_price_per_million',
-    ] as const) values[`long_context_${key}`] = long.prices[key]
+    ] as const) prices[`long_context_${key}`] = long?.prices[key] ?? null
+    modes.push({ id, label: short.label.replace(/ · (?:短|长)上下文$/, ''), prices })
   }
-  return { ...preset(id, 'OpenAI', model, aliases, values, openai, note, variants), short_context_max_tokens: long ? 272000 : null }
+  const standard = modes.find(mode => mode.id === 'standard') ?? modes[0]
+  if (!standard) throw new Error(`OpenAI preset ${id} has no pricing modes`)
+  return {
+    ...preset(id, 'OpenAI', model, aliases, standard.prices, openai, note, modes),
+    short_context_max_tokens: standard.prices.long_context_input_price_per_million != null ? 272000 : null,
+  }
 }
 
 const openai = 'https://developers.openai.com/api/docs/pricing.md'

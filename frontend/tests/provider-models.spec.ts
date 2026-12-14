@@ -134,13 +134,13 @@ describe('供应商模型内部配置', () => {
     wrapper.unmount()
   })
 
-  it('选择 GPT-6.3 快速长上下文费率时应用该模式和缓存时长价格', async () => {
+  it('选择 GPT-6.3 快速模式时同时应用短长上下文和缓存时长价格', async () => {
     server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([
       { ...internalModel, upstream_name: 'gpt-6.3-astra' },
     ])))
     const wrapper = await open()
     await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
-    await wrapper.get('[data-test="provider-price-variant"]').setValue('fast-long')
+    await wrapper.get('[data-test="provider-price-variant"]').setValue('fast')
     await wrapper.get('[data-test="apply-provider-price-preset"]').trigger('click')
     expect(document.querySelector<HTMLInputElement>('[data-test="internal-input_price_per_million"]')?.value).toBe('16')
     expect(document.querySelector<HTMLInputElement>('[data-test="internal-output_price_per_million"]')?.value).toBe('80')
@@ -234,6 +234,8 @@ describe('供应商模型内部配置', () => {
     expect(saved).toMatchObject({
       input_price_per_million: '8', output_price_per_million: '40',
       long_context_input_price_per_million: '16', long_context_output_price_per_million: '60',
+      long_context_peak_input_price_per_million: '16', long_context_peak_output_price_per_million: '60',
+      long_context_off_peak_input_price_per_million: '16', long_context_off_peak_output_price_per_million: '60',
       pricing_unit: 'money',
     })
     expect(wrapper.get('[data-test="provider-model-row-71"]').text()).toContain('1.7×')
@@ -379,7 +381,7 @@ it('匹配和切换模式保留自定义上下文分界，同时填入短长两�
   expect(wrapper.text()).toContain('输入 > 128,000 Token 时使用')
   await limit.setValue('64000')
   await limit.trigger('change')
-  await wrapper.get('[data-test="provider-price-variant"]').setValue('fast-short')
+  await wrapper.get('[data-test="provider-price-variant"]').setValue('fast')
   await wrapper.get('[data-test="apply-provider-price-preset"]').trigger('click')
   expect((limit.element as HTMLInputElement).value).toBe('64000')
   expect((wrapper.get('[data-test="internal-input_price_per_million"]').element as HTMLInputElement).value).toBe('16')
@@ -398,5 +400,54 @@ it('Gemini 3.1 Pro 匹配已核对的两档报价和 200k 分界', async () => {
   expect((wrapper.get('[data-test="internal-long_context_input_price_per_million"]').element as HTMLInputElement).value).toBe('4')
   expect((wrapper.get('[data-test="internal-long_context_output_price_per_million"]').element as HTMLInputElement).value).toBe('18')
   expect((wrapper.get('[data-test="short-context-limit"] input').element as HTMLInputElement).value).toBe('200000')
+  wrapper.unmount()
+})
+
+it.each([
+  ['standard', ['10', '50', '1', '12.5', '25'], ['20', '75', '2', '25', '50']],
+  ['fast', ['20', '100', '2', '25', '50'], ['40', '150', '4', '50', '100']],
+  ['ultrafast', ['60', '300', '6', '75', '150'], ['120', '450', '12', '150', '300']],
+  ['batch', ['5', '25', '0.5', '6.25', '12.5'], ['10', '37.5', '1', '12.5', '25']],
+  ['flex', ['5', '25', '0.5', '6.25', '12.5'], ['10', '37.5', '1', '12.5', '25']],
+])('GPT-6 Astra %s 按模型应用完整短长档位及峰谷字段', async (mode, short, long) => {
+  server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([
+    { ...internalModel, upstream_name: 'gpt-6-astra', short_context_max_tokens: 128000 },
+  ])))
+  const wrapper = await open()
+  await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
+  const select = wrapper.get('[data-test="provider-price-variant"]')
+  expect(select.findAll('option').map(option => option.text())).toEqual(['标准', '快速', '超快速', 'Batch', 'Flex'])
+  await wrapper.get('[data-test="auto-match-provider-price"]').trigger('click')
+  await select.setValue(mode)
+  await wrapper.get('[data-test="apply-provider-price-preset"]').trigger('click')
+  const fields = ['input_price_per_million', 'output_price_per_million', 'cache_read_price_per_million', 'cache_write_30m_price_per_million', 'cache_write_12h_price_per_million']
+  for (const [index, field] of fields.entries()) {
+    for (const prefix of ['', 'peak-', 'off-peak-']) {
+      expect((wrapper.get(`[data-test="internal-${prefix}${field}"]`).element as HTMLInputElement).value).toBe(short[index])
+    }
+    for (const prefix of ['long_context_', 'long-peak_', 'long-off_peak_']) {
+      expect((wrapper.get(`[data-test="internal-${prefix}${field}"]`).element as HTMLInputElement).value).toBe(long[index])
+    }
+  }
+  expect((wrapper.get('[data-test="short-context-limit"] input').element as HTMLInputElement).value).toBe('128000')
+  await wrapper.get('[data-test="auto-match-provider-price"]').trigger('click')
+  expect((select.element as HTMLSelectElement).value).toBe('standard')
+  expect((wrapper.get('[data-test="internal-long-peak_input_price_per_million"]').element as HTMLInputElement).value).toBe('20')
+  wrapper.unmount()
+})
+
+it('未公布长档报价的模式清空旧长档值，避免套用其他模式', async () => {
+  server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([
+    { ...internalModel, upstream_name: 'gpt-5.4' },
+  ])))
+  const wrapper = await open()
+  await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
+  await wrapper.get('[data-test="auto-match-provider-price"]').trigger('click')
+  expect((wrapper.get('[data-test="internal-long_context_input_price_per_million"]').element as HTMLInputElement).value).toBe('5')
+  await wrapper.get('[data-test="provider-price-variant"]').setValue('fast')
+  await wrapper.get('[data-test="apply-provider-price-preset"]').trigger('click')
+  for (const prefix of ['long_context_', 'long-peak_', 'long-off_peak_']) {
+    expect((wrapper.get(`[data-test="internal-${prefix}input_price_per_million"]`).element as HTMLInputElement).value).toBe('')
+  }
   wrapper.unmount()
 })

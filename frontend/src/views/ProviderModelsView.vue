@@ -96,7 +96,7 @@ const selectedPreset = computed(() => PROVIDER_MODEL_PRICE_PRESETS.find(item => 
 const selectedPriceVariants = computed(() => selectedPreset.value?.variants ?? [])
 watch(selectedPresetId, id => {
   const item = PROVIDER_MODEL_PRICE_PRESETS.find(value => value.id === id)
-  const defaultVariant = item?.variants?.find(variant => variant.id === 'standard-short' || variant.id === 'standard')
+  const defaultVariant = item?.variants?.find(variant => variant.id === 'standard')
     ?? item?.variants?.[0]
   selectedPriceVariantId.value = defaultVariant?.id ?? ''
 })
@@ -113,25 +113,16 @@ function findPricePreset(value: string): ProviderModelPricePreset | undefined {
     .sort((left, right) => right.alias.length - left.alias.length)[0]?.item
 }
 function presetPrices(item: ProviderModelPricePreset, variantId: string): Partial<ProviderModelCreate> {
-  const variant = item.variants?.find(value => value.id === variantId)
-  const modeId = variant?.id.replace(/-(?:short|long)$/, '')
-  const shortVariant = modeId
-    ? item.variants?.find(value => value.id === `${modeId}-short`)
-    : variant
-  const longVariant = modeId
-    ? item.variants?.find(value => value.id === `${modeId}-long`)
-    : undefined
-  const shortValues = shortVariant?.prices ?? variant?.prices ?? item
-  const longValues = longVariant?.prices
+  const values = item.variants?.find(value => value.id === variantId)?.prices ?? item
   const prices = Object.fromEntries(allPriceFieldKeys.map(key => [key, null])) as Partial<ProviderModelCreate>
-  for (const [key] of periodPriceFields) prices[key] = shortValues[key]
-  for (const [key] of longContextPriceFields) {
-    const shortKey = key.replace('long_context_', '') as typeof periodPriceFields[number][0]
-    prices[key] = variant ? longValues?.[shortKey] ?? null : item[key]
-  }
   for (const [key] of periodPriceFields) {
-    prices[`peak_${key}`] = shortValues[`peak_${key}`]
-    prices[`off_peak_${key}`] = shortValues[`off_peak_${key}`]
+    prices[key] = values[key]
+    prices[`long_context_${key}`] = values[`long_context_${key}`]
+    prices[`peak_${key}`] = values[`peak_${key}`] ?? values[key]
+    prices[`off_peak_${key}`] = values[`off_peak_${key}`] ?? values[key]
+    // Presets without distinct time-of-day rates use the same long-context quote.
+    prices[`long_context_peak_${key}`] = values[`long_context_${key}`]
+    prices[`long_context_off_peak_${key}`] = values[`long_context_${key}`]
   }
   prices.short_context_max_tokens = item.short_context_max_tokens ?? null
   prices.additional_rates = item.additional_rates?.map(rate => ({ ...rate })) ?? null
@@ -148,8 +139,7 @@ function applyPricePreset(item: ProviderModelPricePreset, variantId: string): vo
 function applyMatchingPreset(): void {
   const matched = matchingPreset.value
   if (!matched) return
-  const standard = matched.variants?.find(variant => variant.id === 'standard-short')
-    ?? matched.variants?.find(variant => variant.id === 'standard')
+  const standard = matched.variants?.find(variant => variant.id === 'standard')
     ?? matched.variants?.[0]
   applyPricePreset(matched, standard?.id ?? '')
 }
@@ -165,8 +155,7 @@ function effectivePrice(value: string | null | undefined, multiplier: string | n
 async function quickMatchPrice(model: ProviderModel): Promise<void> {
   const matched = findPricePreset(model.upstream_name)
   if (!matched || loading.value || formOpen.value || quickPricing.value !== null || reasoningUpdating.value !== null || saving.value) return
-  const standard = matched.variants?.find(variant => variant.id === 'standard-short')
-    ?? matched.variants?.find(variant => variant.id === 'standard')
+  const standard = matched.variants?.find(variant => variant.id === 'standard')
     ?? matched.variants?.[0]
   const prices = presetPrices(matched, standard?.id ?? '')
   if (model.short_context_max_tokens != null) prices.short_context_max_tokens = model.short_context_max_tokens
@@ -458,7 +447,7 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
         <fieldset class="type-picker" :disabled="saving"><legend>模型类型 <small>可多选</small></legend><div class="type-options"><button v-for="option in modelTypeOptions" :key="option.value" type="button" :aria-pressed="draft.model_types?.includes(option.value) ?? false" :data-test="`model-type-${option.value}`" @click="draft.model_types = (draft.model_types ?? []).includes(option.value) ? (draft.model_types ?? []).filter(type => type !== option.value) : [...(draft.model_types ?? []), option.value]"><span class="type-check">✓</span>{{ option.label }}</button></div></fieldset>
         <div class="basic-grid"><label>上下文窗口<ElInputNumber v-model="draft.pi_context_window" :min="1" :disabled="saving" controls-position="right" /></label><label>最大输出 Token<ElInputNumber v-model="draft.pi_max_tokens" :min="1" :disabled="saving" controls-position="right" /></label><fieldset class="reasoning-picker" :disabled="saving"><legend>推理能力</legend><ElRadioGroup v-model="reasoningSelection" aria-label="推理能力" data-test="provider-model-reasoning"><ElRadioButton value="unset">未指定</ElRadioButton><ElRadioButton value="true">支持推理</ElRadioButton><ElRadioButton value="false">不支持</ElRadioButton></ElRadioGroup></fieldset></div></section>
         <section class="editor-section"><div class="editor-section-heading"><span>02</span><div><h3>内部费率</h3><p>每百万 Token；留空表示未配置，0 表示免费</p></div><select v-model="draft.pricing_unit" :disabled="saving" data-test="internal-pricing-unit"><option value="money">货币</option><option value="points">积分</option></select></div>
-        <div class="preset-panel"><div><span class="preset-kicker">PRICE PRESETS · {{ PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT }}</span><strong>{{ matchingPreset ? `识别到 ${matchingPreset.provider} ${matchingPreset.model}` : '匹配厂商公开参考价' }}</strong><p v-if="selectedPreset && selectedPreset.long_context_input_price_per_million == null" data-test="missing-long-price">当前预设未提供独立长上下文报价，请按供应商报价填写。</p><p v-if="matchingPreset?.note">{{ matchingPreset.note }}</p><p>{{ draft.pricing_unit === 'points' ? '价格为积分 / 百万 Token；' : '价格为 USD / 百万 Token；' }}自动匹配同时填入标准模式的短、长上下文价格。选择其他服务模式后也会同时填入该模式的两档价格，实际供应商折扣请手动调整。</p></div><div class="preset-controls"><select v-model="selectedPresetId" data-test="provider-price-preset"><option value="">选择价格预设…</option><optgroup v-for="brand in [...new Set(PROVIDER_MODEL_PRICE_PRESETS.map(item => item.provider))]" :key="brand" :label="brand"><option v-for="item in PROVIDER_MODEL_PRICE_PRESETS.filter(value => value.provider === brand)" :key="item.id" :value="item.id">{{ item.model }}</option></optgroup></select><select v-if="selectedPriceVariants.length" v-model="selectedPriceVariantId" data-test="provider-price-variant"><option v-for="variant in selectedPriceVariants" :key="variant.id" :value="variant.id">{{ variant.label }}</option></select><ElButton size="small" :disabled="!matchingPreset" data-test="auto-match-provider-price" @click="applyMatchingPreset">自动匹配</ElButton><ElButton size="small" type="primary" plain :disabled="!selectedPresetId" data-test="apply-provider-price-preset" @click="applySelectedPreset">应用预设</ElButton></div><a v-if="selectedPresetId" :href="selectedPreset?.source" target="_blank" rel="noopener noreferrer">查看价格来源 ↗</a></div>
+        <div class="preset-panel"><div><span class="preset-kicker">PRICE PRESETS · {{ PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT }}</span><strong>{{ matchingPreset ? `识别到 ${matchingPreset.provider} ${matchingPreset.model}` : '匹配厂商公开参考价' }}</strong><p v-if="selectedPreset && selectedPreset.long_context_input_price_per_million == null" data-test="missing-long-price">当前预设未提供独立长上下文报价，请按供应商报价填写。</p><p v-if="matchingPreset?.note">{{ matchingPreset.note }}</p><p>{{ draft.pricing_unit === 'points' ? '价格为积分 / 百万 Token；' : '价格为 USD / 百万 Token；' }}按模型匹配，一次填入所选模式的短、长上下文及对应峰谷价格。未单独公布峰谷价时使用相同报价；供应商折扣请手动调整。</p></div><div class="preset-controls"><select v-model="selectedPresetId" data-test="provider-price-preset"><option value="">选择价格预设…</option><optgroup v-for="brand in [...new Set(PROVIDER_MODEL_PRICE_PRESETS.map(item => item.provider))]" :key="brand" :label="brand"><option v-for="item in PROVIDER_MODEL_PRICE_PRESETS.filter(value => value.provider === brand)" :key="item.id" :value="item.id">{{ item.model }}</option></optgroup></select><select v-if="selectedPriceVariants.length" v-model="selectedPriceVariantId" data-test="provider-price-variant" aria-label="计价模式"><option v-for="variant in selectedPriceVariants" :key="variant.id" :value="variant.id">{{ variant.label }}</option></select><ElButton size="small" :disabled="!matchingPreset" data-test="auto-match-provider-price" @click="applyMatchingPreset">自动匹配</ElButton><ElButton size="small" type="primary" plain :disabled="!selectedPresetId" data-test="apply-provider-price-preset" @click="applySelectedPreset">应用预设</ElButton></div><a v-if="selectedPresetId" :href="selectedPreset?.source" target="_blank" rel="noopener noreferrer">查看价格来源 ↗</a></div>
         <div class="rate-period"><div class="rate-period-heading"><strong>短上下文费率</strong><span>{{ draft.short_context_max_tokens ? `输入 ≤ ${tokens(draft.short_context_max_tokens)} Token` : '未设置上下文分界' }} · {{ draft.pricing_unit === 'points' ? '积分' : 'USD' }} / 百万 Token</span></div><div class="price-grid"><label v-for="[key, title] in periodPriceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[key]" :data-test="`internal-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></div>
         <div class="pricing-rules basic-grid"><label>上下文价格分界（输入 Token）<ElInputNumber :model-value="draft.short_context_max_tokens ?? null" @update:model-value="draft.short_context_max_tokens = $event ?? null" :min="1" :max="2147483647" :precision="0" :disabled="saving" data-test="short-context-limit" placeholder="不区分上下文档位" /></label><label>计价时区<ElInput v-model="draft.pricing_timezone" :disabled="saving" data-test="pricing-timezone" /></label><label>高峰开始小时（含）<ElInputNumber :model-value="draft.peak_start_hour ?? null" @update:model-value="draft.peak_start_hour = $event ?? null" :min="0" :max="23" :disabled="saving" data-test="peak-start-hour" /></label><label>高峰结束小时（不含）<ElInputNumber :model-value="draft.peak_end_hour ?? null" @update:model-value="draft.peak_end_hour = $event ?? null" :min="0" :max="23" :disabled="saving" data-test="peak-end-hour" /></label><p>上下文分界可按供应商设置，等于分界值使用短上下文价格，超过后使用长上下文价格；匹配价格保留已设分界。
 不设时段时使用标准价格；开始小时大于结束小时表示跨午夜。未配置的峰谷价格沿用标准价格。</p></div>
