@@ -127,7 +127,7 @@ async def list_user_request_logs(
     protocol_filter: Annotated[Protocol | None, Query(alias="protocol")] = None,
     created_from: datetime | None = None,
     created_to: datetime | None = None,
-    tool_risk_level: Literal["high", "critical", "none", "unscanned"] | None = None,
+    tool_risk_level: Literal["risky", "high", "critical", "none", "unscanned"] | None = None,
     cursor: str | None = None,
     page_size: PageSize = 50,
 ) -> RequestLogListResponse:
@@ -145,11 +145,12 @@ async def list_user_request_logs(
         created_to=created_to,
     )
     if tool_risk_level is not None:
-        query = query.where(
-            RequestLog.tool_risk_level.is_(None)
-            if tool_risk_level == "unscanned"
-            else RequestLog.tool_risk_level == tool_risk_level
-        )
+        if tool_risk_level == "unscanned":
+            query = query.where(RequestLog.tool_risk_level.is_(None))
+        elif tool_risk_level == "risky":
+            query = query.where(RequestLog.tool_risk_level.in_(("high", "critical")))
+        else:
+            query = query.where(RequestLog.tool_risk_level == tool_risk_level)
     if cursor is not None:
         cursor_created_at, cursor_id = _decode_cursor(cursor)
         query = query.where(
@@ -175,6 +176,9 @@ async def list_user_request_logs(
     has_more = len(rows) > page_size
     page_rows = rows[:page_size]
     items = [RequestLogSummary.model_validate(dict(row)) for row in page_rows]
+    for item in items:
+        if item.tool_risk is not None:
+            item.tool_risk = {key: value for key, value in item.tool_risk.items() if key != "calls"}
     next_cursor = None
     if has_more and page_rows:
         next_cursor = _encode_cursor(page_rows[-1]["created_at"], page_rows[-1]["id"])

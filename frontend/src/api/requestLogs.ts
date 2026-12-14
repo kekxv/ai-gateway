@@ -9,7 +9,7 @@ import type {
 } from './types'
 
 export interface RequestLogQuery {
-  toolRiskLevel?: 'high' | 'critical' | 'none' | 'unscanned'
+  toolRiskLevel?: 'risky' | 'high' | 'critical' | 'none' | 'unscanned'
   requestId?: string
   userId?: number
   apiKeyId?: number

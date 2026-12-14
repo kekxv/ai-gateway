@@ -820,6 +820,7 @@ export interface ToolRiskSummary {
   level: 'none' | 'high' | 'critical'
   incomplete: boolean
   findings: { rule: string; level: 'high' | 'critical'; reason: string }[]
+  calls?: { tool: string; kind: 'shell' | 'file' | 'patch' | 'tool'; arguments: Record<string, unknown> }[]
 }
 
 export interface RequestLogSummary {

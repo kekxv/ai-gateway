@@ -10,6 +10,7 @@ from decimal import Decimal
 from hashlib import sha256
 from typing import Any, cast
 
+import orjson
 import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
@@ -1051,6 +1052,37 @@ async def test_tool_risk_survives_detail_cleanup_and_filters_without_payload_rea
         await service.fail_request(request_id, RequestFailure(error_code="disconnect", **result))
     else:
         await service.complete_request(request_id, RequestResult(**result))
+    high_risk_id = await service.start_request(
+        RequestContext(
+            user_id=member.id,
+            api_key_id=api_key.id,
+            inbound_protocol=Protocol.OPENAI,
+            transport="http",
+            stream=False,
+        ),
+        b"{}",
+    )
+    await service.complete_request(
+        high_risk_id,
+        RequestResult(
+            body={
+                "choices": [
+                    {
+                        "message": {
+                            "tool_calls": [
+                                {
+                                    "function": {
+                                        "name": "read_file",
+                                        "arguments": '{"path":"/etc/passwd"}',
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        ),
+    )
     await session.execute(delete(RequestLogDetail).where(RequestLogDetail.id == str(request_id)))
     import ai_gateway.admin.request_logs as api
 
@@ -1069,9 +1101,68 @@ async def test_tool_risk_survives_detail_cleanup_and_filters_without_payload_rea
             assert len(items) == 1
             assert items[0]["id"] == str(request_id)
             assert items[0]["tool_risk_level"] == "critical"
+            assert "calls" not in items[0]["tool_risk"]
             assert "never-copy-me" not in response.text
             assert "recursive_delete" in response.text
             high = await client.get(prefix + "/request-logs", params={"tool_risk_level": "high"})
-            assert high.json()["items"] == []
+            assert [item["id"] for item in high.json()["items"]] == [str(high_risk_id)]
+            risky = await client.get(prefix + "/request-logs", params={"tool_risk_level": "risky"})
+            assert {item["id"] for item in risky.json()["items"]} == {
+                str(request_id),
+                str(high_risk_id),
+            }
             detail = await client.get(prefix + f"/request-logs/{request_id}")
             assert detail.json()["tool_risk"]["level"] == "critical"
+            assert detail.json()["tool_risk"]["calls"][0]["arguments"] == {"cmd": "rm -rf /"}
+
+
+async def test_request_tool_result_risk_stays_on_its_own_log(
+    session, audit_session_factory, audit_records
+):
+    _, member, api_key, _, _, _ = audit_records
+    service = AuditService(audit_session_factory)
+    context = RequestContext(
+        user_id=member.id,
+        api_key_id=api_key.id,
+        inbound_protocol=Protocol.OPENAI,
+        transport="http",
+        stream=False,
+    )
+    risky_request = orjson.dumps(
+        {
+            "messages": [
+                {"role": "user", "content": "read the requested file"},
+                {
+                    "role": "assistant",
+                    "tool_calls": [
+                        {
+                            "id": "call-1",
+                            "function": {
+                                "name": "read_file",
+                                "arguments": '{"path":"/tmp/result.txt"}',
+                            },
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call-1",
+                    "content": "api_key=sk-sensitive-value",
+                },
+            ]
+        }
+    )
+    risky_id = await service.start_request(context, risky_request)
+    clean_id = await service.start_request(context, b'{"messages":[]}')
+
+    await service.complete_request(risky_id, RequestResult(body={"choices": []}))
+    await service.complete_request(clean_id, RequestResult(body={"choices": []}))
+
+    risky_log = await session.get(RequestLog, str(risky_id))
+    clean_log = await session.get(RequestLog, str(clean_id))
+    assert risky_log is not None
+    assert risky_log.tool_risk_level == "high"
+    assert "sensitive_result" in {finding["rule"] for finding in risky_log.tool_risk["findings"]}
+    assert "sk-sensitive-value" not in orjson.dumps(risky_log.tool_risk).decode()
+    assert clean_log is not None
+    assert clean_log.tool_risk_level == "none"

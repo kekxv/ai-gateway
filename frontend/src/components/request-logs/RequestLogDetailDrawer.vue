@@ -27,7 +27,7 @@ import 'element-plus/theme-chalk/el-skeleton-item.css'
 import 'element-plus/theme-chalk/el-tag.css'
 
 import { getRequestLog, getUserRequestLog } from '@/api/requestLogs'
-import type { Protocol, RequestLogDetail, RequestStatus, UserRequestLogDetail } from '@/api/types'
+import type { Protocol, RequestLogDetail, RequestStatus, ToolRiskSummary, UserRequestLogDetail } from '@/api/types'
 import JsonViewer from '@/components/common/JsonViewer.vue'
 import { formatDateTime, formatDuration, formatMoney } from '@/utils/format'
 
@@ -170,6 +170,50 @@ const inboundProtocol = computed<Protocol>(() => {
 function apiKeyLabel(name: string | null): string {
   return name ?? '无密钥'
 }
+
+type ToolRiskCall = NonNullable<ToolRiskSummary['calls']>[number]
+interface SyntaxToken { text: string; type: 'key' | 'string' | 'number' | 'keyword' | 'punctuation' | 'command' | 'option' | 'path' | 'operator' | 'plain' }
+
+function invocationSource(call: ToolRiskCall): string {
+  if (call.kind === 'shell') {
+    const command = Object.entries(call.arguments).find(([key]) =>
+      ['cmd', 'command', 'commands', 'script', 'code', 'shell_command'].includes(key.toLowerCase()),
+    )?.[1]
+    if (typeof command === 'string') return command
+    if (Array.isArray(command) && command.every(item => typeof item === 'string')) return command.join(' ')
+  }
+  return JSON.stringify(call.arguments, null, 2)
+}
+
+function syntaxTokens(source: string, language: 'bash' | 'json'): SyntaxToken[] {
+  const pattern = language === 'json'
+    ? /("(?:\\.|[^"\\])*(?:"(?=\s*:))|"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?\b|\b(?:true|false|null)\b|[{}\[\],:])/g
+    : /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|&&|\|\||[;|<>]|--?[\w-]+|\/[\w./~+-]+|\$[\w{}]+|\b(?:sudo|rm|rmdir|unlink|cat|head|tail|find|bash|sh|zsh|curl|wget|dd|mkfs|tee|mv|cp|install|truncate|chmod|chown|touch|sed|python|node)\b)/g
+  const tokens: SyntaxToken[] = []
+  let previous = 0
+  for (const match of source.matchAll(pattern)) {
+    const text = match[0]
+    const index = match.index
+    if (index > previous) tokens.push({ text: source.slice(previous, index), type: 'plain' })
+    const type: SyntaxToken['type'] = language === 'json'
+      ? (text.startsWith('"') ? (source.slice(index + text.length).trimStart().startsWith(':') ? 'key' : 'string')
+        : /^-?\d/.test(text) ? 'number'
+          : /^(true|false|null)$/.test(text) ? 'keyword' : 'punctuation')
+      : (/^--?/.test(text) ? 'option' : /^\//.test(text) || /^\$/.test(text) ? 'path'
+        : /^[;&|<>]/.test(text) ? 'operator'
+          : /^(sudo|rm|rmdir|unlink|cat|head|tail|find|bash|sh|zsh|curl|wget|dd|mkfs|tee|mv|cp|install|truncate|chmod|chown|touch|sed|python|node)$/.test(text) ? 'command' : 'string')
+    tokens.push({ text, type })
+    previous = index + text.length
+  }
+  if (previous < source.length) tokens.push({ text: source.slice(previous), type: 'plain' })
+  return tokens
+}
+
+const riskCallViews = computed(() => (detail.value?.tool_risk?.calls ?? []).map(call => {
+  const language = call.kind === 'shell' ? 'bash' as const : 'json' as const
+  const source = invocationSource(call)
+  return { ...call, language, tokens: syntaxTokens(source, language) }
+}))
 </script>
 
 <template>
@@ -242,10 +286,25 @@ function apiKeyLabel(name: string | null): string {
     <div v-else-if="detail !== null" class="detail-content">
 
       <section v-if="detail.tool_risk_level" class="tool-risk-panel" data-test="tool-risk-detail">
-        <h3>工具调用风险 <ElTag :type="detail.tool_risk_level === 'critical' ? 'danger' : detail.tool_risk_level === 'high' ? 'warning' : 'info'">{{ detail.tool_risk_level === 'critical' ? '严重风险' : detail.tool_risk_level === 'high' ? '高风险' : '未命中规则' }}</ElTag></h3>
-        <p>根据模型生成的工具调用参数识别，不代表工具已经执行；未命中也不代表安全。</p>
-        <p v-if="detail.tool_risk?.incomplete">部分调用无法完整检测。</p>
-        <ul v-if="detail.tool_risk?.findings.length"><li v-for="(finding, index) in detail.tool_risk.findings" :key="index">{{ finding.reason }}（{{ finding.rule }}）</li></ul>
+        <header class="tool-risk-heading">
+          <div><span class="risk-eyebrow">安全审查</span><h3>工具调用风险</h3></div>
+          <ElTag :type="detail.tool_risk_level === 'critical' ? 'danger' : detail.tool_risk_level === 'high' ? 'warning' : 'info'" effect="light" round>{{ detail.tool_risk_level === 'critical' ? '严重风险' : detail.tool_risk_level === 'high' ? '高风险' : '未命中规则' }}</ElTag>
+        </header>
+        <p class="risk-disclaimer">检查当前请求中的最近一次 AI 工具调用及随附结果；不代表工具已实际执行，未命中也不代表安全。</p>
+        <div v-if="detail.tool_risk?.findings.length" class="risk-findings">
+          <article v-for="(finding, index) in detail.tool_risk.findings" :key="index" class="risk-finding">
+            <span class="finding-dot" :class="`is-${finding.level}`" />
+            <div><strong>{{ finding.reason }}</strong><small>{{ finding.rule }}</small></div>
+          </article>
+        </div>
+        <p v-if="detail.tool_risk?.incomplete" class="risk-incomplete">部分调用无法完整检测。</p>
+        <div v-if="riskCallViews.length" class="risk-calls">
+          <h4>调用方式与参数</h4>
+          <article v-for="(call, index) in riskCallViews" :key="`${call.tool}-${index}`" class="risk-call" :data-test="`tool-risk-call-${index}`">
+            <div class="risk-call-heading"><strong>{{ call.tool || '工具调用' }}</strong><span>{{ call.kind === 'shell' ? 'Shell 命令' : call.kind === 'file' ? '文件操作' : call.kind === 'patch' ? '补丁操作' : '工具参数' }}</span></div>
+            <pre class="risk-code"><code :data-language="call.language"><span v-for="(token, tokenIndex) in call.tokens" :key="tokenIndex" :class="`syntax-${token.type}`">{{ token.text }}</span></code></pre>
+          </article>
+        </div>
       </section>
       <!-- Hero cards: Model + Key Metrics -->
       <section class="hero-section">
@@ -462,8 +521,35 @@ function apiKeyLabel(name: string | null): string {
 </template>
 
 <style scoped>
-.tool-risk-panel { padding: 1rem; border: 1px solid var(--gateway-border); border-radius: .75rem; overflow-wrap: anywhere; }
-.tool-risk-panel p { font-size: .85rem; color: var(--gateway-muted); }
+.tool-risk-panel { display: grid; gap: .85rem; padding: 1.1rem; color: #172033; background: #fff; border: 1px solid #dbe4ef; border-radius: 1rem; box-shadow: 0 5px 18px rgb(15 23 42 / .035); overflow-wrap: anywhere; }
+.tool-risk-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.tool-risk-heading h3 { margin: .15rem 0 0; font-size: 1.05rem; color: #172033; }
+.risk-eyebrow { color: #64748b; font-size: .65rem; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; }
+.risk-disclaimer, .risk-incomplete { margin: 0; color: #64748b; font-size: .82rem; line-height: 1.55; }
+.risk-findings, .risk-calls { display: grid; gap: .55rem; }
+.risk-finding { display: flex; align-items: flex-start; gap: .6rem; padding: .7rem .8rem; background: #fffaf0; border: 1px solid #f5dfb8; border-radius: .7rem; }
+.finding-dot { flex: 0 0 auto; width: .5rem; height: .5rem; margin-top: .35rem; background: #d97706; border-radius: 50%; }
+.finding-dot.is-critical { background: #dc2626; }
+.risk-finding strong, .risk-finding small { display: block; }
+.risk-finding strong { color: #334155; font-size: .82rem; font-weight: 650; }
+.risk-finding small { margin-top: .2rem; color: #8a6a36; font: .68rem ui-monospace, SFMono-Regular, Menlo, monospace; }
+.risk-incomplete { padding: .55rem .7rem; color: #92400e; background: #fffbeb; border-radius: .55rem; }
+.risk-calls h4 { margin: .2rem 0 0; color: #334155; font-size: .78rem; }
+.risk-call { overflow: hidden; background: #f8fafc; border: 1px solid #dbe4ef; border-radius: .7rem; }
+.risk-call-heading { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .55rem .75rem; background: #f1f5f9; border-bottom: 1px solid #dbe4ef; }
+.risk-call-heading strong { color: #1e3a8a; font: 600 .76rem ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.risk-call-heading span { flex: 0 0 auto; color: #64748b; font-size: .67rem; }
+.risk-code { overflow: auto; max-height: 22rem; margin: 0; padding: .85rem 1rem; color: #334155; background: #fbfdff; font: .76rem/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
+.syntax-key { color: #7c3aed; }
+.syntax-string { color: #047857; }
+.syntax-number { color: #b45309; }
+.syntax-keyword { color: #2563eb; font-weight: 650; }
+.syntax-punctuation { color: #64748b; }
+.syntax-command { color: #1d4ed8; font-weight: 750; }
+.syntax-option { color: #7c3aed; }
+.syntax-path { color: #b45309; }
+.syntax-operator { color: #dc2626; font-weight: 750; }
+.syntax-plain { color: #334155; }
 /* Header */
 .drawer-heading {
   margin: 0;

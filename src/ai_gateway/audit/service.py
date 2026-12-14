@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 import orjson
 from pydantic import BaseModel
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai_gateway.audit.codec import DEFAULT_AUDIT_BODY_LIMIT_BYTES, gzip_json
@@ -128,6 +128,14 @@ class AuditService:
     ) -> UUID:
         request_id = request_id or uuid4()
         try:
+            request_tool_risk = ToolRiskCollector()
+            request_tool_risk.safe_observe_request(body)
+            request_tool_risk_summary_value = request_tool_risk.summary()
+            request_tool_risk_summary: dict[str, Any] | None = (
+                request_tool_risk_summary_value
+                if request_tool_risk_summary_value["level"] != "none"
+                else None
+            )
             detail = _detail(headers=context.headers, body=body, metadata=context.metadata)
             request_detail_gzip = gzip_json(detail, limit_bytes=self._body_limit_bytes)
             now = self._clock()
@@ -145,6 +153,12 @@ class AuditService:
                         stream=context.stream,
                         session_affinity_status=context.session_affinity_status,
                         status=RequestStatus.STARTED,
+                        tool_risk_level=(
+                            request_tool_risk_summary["level"]
+                            if request_tool_risk_summary is not None
+                            else None
+                        ),
+                        tool_risk=request_tool_risk_summary,
                     )
                 )
                 session.add(
@@ -270,6 +284,10 @@ class AuditService:
                     limit_bytes=self._body_limit_bytes,
                 )
             async with self._session_factory() as session:
+                existing_risk = await session.scalar(
+                    select(RequestLog.tool_risk).where(RequestLog.id == str(request_id))
+                )
+                tool_risk = _merge_tool_risk(existing_risk, tool_risk)
                 await session.execute(
                     update(RequestLog)
                     .where(RequestLog.id == str(request_id))
@@ -305,6 +323,44 @@ class AuditService:
                 await session.commit()
         except Exception as exc:
             _log_write_failure("finish", request_id, exc, status=status)
+
+
+def _merge_tool_risk(
+    existing: Any,
+    current: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Merge request and response findings for this one log row only."""
+    left = existing if isinstance(existing, Mapping) else None
+    right = current if isinstance(current, Mapping) else None
+    if left is None and right is None:
+        return {"version": 1, "level": "none", "incomplete": False, "findings": [], "calls": []}
+    findings: list[dict[str, Any]] = []
+    calls: list[dict[str, Any]] = []
+    incomplete = False
+    for source in (left, right):
+        if source is None:
+            continue
+        incomplete = incomplete or bool(source.get("incomplete"))
+        for finding in source.get("findings", []):
+            if isinstance(finding, Mapping) and dict(finding) not in findings:
+                findings.append(dict(finding))
+        for call in source.get("calls", []):
+            if isinstance(call, Mapping) and dict(call) not in calls:
+                calls.append(dict(call))
+    level = (
+        "critical"
+        if any(item.get("level") == "critical" for item in findings)
+        else "high"
+        if findings
+        else "none"
+    )
+    return {
+        "version": 1,
+        "level": level,
+        "incomplete": incomplete,
+        "findings": findings[:32],
+        "calls": calls[:32],
+    }
 
 
 def _response_detail(

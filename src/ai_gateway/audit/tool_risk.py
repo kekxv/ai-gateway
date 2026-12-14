@@ -20,11 +20,82 @@ RULES = {
     "recursive_delete": ("critical", "删除根目录、系统目录或用户目录"),
     "disk_destroy": ("critical", "格式化磁盘或直接写入块设备"),
     "remote_shell": ("high", "下载远程脚本并交给 Shell 执行"),
+    "sensitive_result": ("high", "工具结果包含疑似凭据或私密密钥"),
+    "account_result": ("high", "工具结果包含系统账号或安全配置内容"),
 }
 _PATH = re.compile(r"(?:\$\{HOME\}|\$HOME|~[\w-]*|/)[^\s\"'`;|&<>(),\[\]{}]*")
 _WRITE = re.compile(r"write|edit|patch|delete|remove|unlink|truncate|append|save", re.I)
 _COMMAND_KEYS = {"cmd", "command", "commands", "script", "code", "shell_command"}
 _PATH_KEYS = {"path", "file", "file_path", "filepath", "filename", "target", "destination"}
+_SECRET_INLINE = re.compile(
+    r"(?i)(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth(?:orization)?|password|passwd|secret|credential)\b\s*(?:=|:)\s*)([^\s,;&]+)"
+)
+_SECRET_FLAG = re.compile(r"(?i)(--(?:api[-_]?key|token|password|secret|credential)\s+)([^\s]+)")
+_PRIVATE_KEY = re.compile(r"-----BEGIN (?:OPENSSH |RSA |EC |DSA )?PRIVATE KEY-----")
+_AWS_ACCESS_KEY = re.compile(r"\bAKIA[0-9A-Z]{16}\b")
+_ACCOUNT_FILE_LINE = re.compile(r"(?m)^root:(?:x|\$[^:]+):\d+:\d+:")
+_SECRET_RESULT = re.compile(
+    r"(?i)(?:api[_-]?key|access[_-]?key[_-]?id|secret[_-]?access[_-]?key|token|password|passwd)"
+    r"\s*[:=]\s*[^\s,;]+"
+)
+
+
+def _safe_call_arguments(name: str, raw: str) -> tuple[str, dict[str, Any]]:
+    """Keep only command or target details needed to understand a risk finding."""
+    try:
+        value = orjson.loads(raw)
+    except orjson.JSONDecodeError:
+        value = raw
+
+    if isinstance(value, Mapping):
+        commands = {key: value[key] for key in _COMMAND_KEYS if key in value}
+        if commands:
+            kind = "shell"
+            selected = commands
+        else:
+            paths = {key: value[key] for key in _PATH_KEYS if key in value}
+            if paths:
+                kind = "file"
+                selected = paths
+            elif "patch" in name.lower() or "patch" in value:
+                kind = "patch"
+                patch = value.get("patch", "")
+                patch_text = patch if isinstance(patch, str) else str(patch)
+                selected = {
+                    "files": re.findall(
+                        r"(?m)^\*\*\* (?:Update|Add|Delete) File: (.+)$", patch_text
+                    )
+                }
+            else:
+                kind = "tool"
+                selected = {}
+    elif isinstance(value, str) and re.search(r"exec|shell|bash|terminal|command", name, re.I):
+        kind = "shell"
+        selected = {"command": value}
+    else:
+        kind = "tool"
+        selected = {}
+
+    def scrub(item: Any) -> Any:
+        if isinstance(item, str):
+            scrubbed = _SECRET_INLINE.sub(r"\1[REDACTED]", item)
+            return _SECRET_FLAG.sub(r"\1[REDACTED]", scrubbed)[:8192]
+        if isinstance(item, list):
+            return [scrub(child) for child in item[:64]]
+        if isinstance(item, Mapping):
+            return {
+                str(key): "[REDACTED]"
+                if re.search(
+                    r"api.?key|token|auth|password|passwd|secret|credential", str(key), re.I
+                )
+                else scrub(child)
+                for key, child in list(item.items())[:64]
+            }
+        if item is None or isinstance(item, (bool, int, float)):
+            return item
+        return str(item)[:1024]
+
+    return kind, scrub(selected)
 
 
 def _target(path: str) -> tuple[bool, bool, bool]:
@@ -291,11 +362,185 @@ class ToolRiskCollector:
         for index, call in enumerate(payload.get("toolCall", {}).get("functionCalls", [])):
             self._call(f"live:{call.get('id', index)}", call.get("name"), call.get("args", {}))
 
+    @staticmethod
+    def _result_text(value: Any, *, limit: int = 32_768) -> str:
+        """Flatten a submitted tool result for pattern checks without retaining it."""
+        if isinstance(value, str):
+            return value[:limit]
+        if isinstance(value, bytes):
+            return value[:limit].decode("utf-8", errors="replace")
+        if isinstance(value, Mapping):
+            parts: list[str] = []
+            for key, child in list(value.items())[:64]:
+                parts.append(str(key))
+                parts.append(ToolRiskCollector._result_text(child, limit=limit))
+                if sum(len(part) for part in parts) >= limit:
+                    break
+            return " ".join(parts)[:limit]
+        if isinstance(value, list):
+            return " ".join(
+                ToolRiskCollector._result_text(child, limit=limit) for child in value[:64]
+            )[:limit]
+        return str(value)[:limit]
+
+    def _result(self, key: str, value: Any) -> None:
+        text = self._result_text(value)
+        if not text:
+            return
+        rules: set[str] = set()
+        if _PRIVATE_KEY.search(text) or _AWS_ACCESS_KEY.search(text) or _SECRET_RESULT.search(text):
+            rules.add("sensitive_result")
+        if _ACCOUNT_FILE_LINE.search(text) or re.search(r"(?m)^root:\$[^:]+:", text):
+            rules.add("account_result")
+        for rule in sorted(rules):
+            self._finding(key, rule)
+
+    def _finding(self, key: str, rule: str) -> None:
+        if len(self.findings) >= MAX_FINDINGS and (key, rule) not in self.findings:
+            self.incomplete = True
+            return
+        level, reason = RULES[rule]
+        self.findings[(key, rule)] = {"rule": rule, "level": level, "reason": reason}
+
+    def observe_request(self, payload: Any) -> None:
+        """Inspect only the final assistant tool call and results in this request body.
+
+        Request history is intentionally not treated as emitted output.  A result is
+        considered only when it follows the final assistant/model call in this same
+        payload, so records from other requests can never be correlated here.
+        """
+        if isinstance(payload, (str, bytes)):
+            try:
+                payload = orjson.loads(payload)
+            except (orjson.JSONDecodeError, UnicodeDecodeError):
+                self.incomplete = True
+                return
+        if not isinstance(payload, Mapping):
+            return
+
+        latest: tuple[str, str, Any, str | None] | None = None
+        results: list[Any] = []
+
+        def consider_call(key: str, name: Any, arguments: Any, call_id: Any = None) -> None:
+            nonlocal latest
+            latest = (
+                key,
+                str(name or ""),
+                arguments,
+                str(call_id) if call_id is not None else None,
+            )
+            results.clear()
+
+        def consider_result(value: Any, call_id: Any = None) -> None:
+            if latest is None:
+                return
+            expected = latest[3]
+            actual = str(call_id) if call_id is not None else None
+            if expected is None or actual is None or expected == actual:
+                results.append(value)
+
+        messages = payload.get("messages")
+        if isinstance(messages, list):
+            for index, message in enumerate(messages):
+                if not isinstance(message, Mapping):
+                    continue
+                role = str(message.get("role", "")).lower()
+                if role in {"assistant", "model"}:
+                    calls = message.get("tool_calls", [])
+                    if isinstance(calls, list):
+                        for call_index, call in enumerate(calls):
+                            if not isinstance(call, Mapping):
+                                continue
+                            function = call.get("function", call)
+                            if isinstance(function, Mapping) and function.get("name"):
+                                consider_call(
+                                    f"request:{index}:{call_index}",
+                                    function.get("name"),
+                                    function.get("arguments", function.get("input", {})),
+                                    call.get("id"),
+                                )
+                    content = message.get("content")
+                    if isinstance(content, list):
+                        for block_index, block in enumerate(content):
+                            if isinstance(block, Mapping) and block.get("type") == "tool_use":
+                                consider_call(
+                                    f"request:{index}:{block_index}",
+                                    block.get("name"),
+                                    block.get("input", {}),
+                                    block.get("id"),
+                                )
+                elif role in {"tool", "function"}:
+                    consider_result(
+                        message.get("content", message.get("result")),
+                        message.get("tool_call_id", message.get("id")),
+                    )
+                elif role == "user" and isinstance(message.get("content"), list):
+                    for block in message["content"]:
+                        if isinstance(block, Mapping) and block.get("type") == "tool_result":
+                            consider_result(
+                                block.get("content", block.get("result")), block.get("tool_use_id")
+                            )
+
+        items = payload.get("input")
+        if isinstance(items, list):
+            for index, item in enumerate(items):
+                if not isinstance(item, Mapping):
+                    continue
+                item_type = item.get("type")
+                if item_type in {"function_call", "custom_tool_call"}:
+                    consider_call(
+                        f"request:input:{index}",
+                        item.get("name"),
+                        item.get("arguments", item.get("input", "")),
+                        item.get("call_id", item.get("id")),
+                    )
+                elif item_type in {"function_call_output", "custom_tool_call_output"}:
+                    consider_result(
+                        item.get("output", item.get("content")), item.get("call_id", item.get("id"))
+                    )
+
+        contents = payload.get("contents")
+        if isinstance(contents, list):
+            for index, content in enumerate(contents):
+                if not isinstance(content, Mapping):
+                    continue
+                role = str(content.get("role", "")).lower()
+                for part_index, part in enumerate(content.get("parts", [])):
+                    if not isinstance(part, Mapping):
+                        continue
+                    if role in {"model", "assistant"} and isinstance(
+                        part.get("functionCall"), Mapping
+                    ):
+                        call = part["functionCall"]
+                        consider_call(
+                            f"request:content:{index}:{part_index}",
+                            call.get("name"),
+                            call.get("args", {}),
+                            call.get("id"),
+                        )
+                    elif role in {"user", "tool"} and isinstance(
+                        part.get("functionResponse"), Mapping
+                    ):
+                        result = part["functionResponse"]
+                        consider_result(result.get("response", result), result.get("id"))
+
+        if latest is not None:
+            key, name, arguments, _ = latest
+            self._call(key, name, arguments)
+            for result in results:
+                self._result(key, result)
+
     def safe_observe(self, payload: Any) -> None:
         try:
             self.observe(payload)
         except (TypeError, ValueError, AttributeError, RecursionError):
             # Unexpected upstream shapes must never interrupt forwarding or billing.
+            self.incomplete = True
+
+    def safe_observe_request(self, payload: Any) -> None:
+        try:
+            self.observe_request(payload)
+        except (TypeError, ValueError, AttributeError, RecursionError):
             self.incomplete = True
 
     def summary(self) -> dict[str, Any]:
@@ -307,6 +552,13 @@ class ToolRiskCollector:
                     self.incomplete = True
                     self._call(key, name, arguments)
         findings = list(self.findings.values())
+        risky_keys = {key for key, _ in self.findings}
+        calls = []
+        for key, (name, arguments) in self.calls.items():
+            if key not in risky_keys:
+                continue
+            kind, safe_arguments = _safe_call_arguments(name, arguments)
+            calls.append({"tool": name, "kind": kind, "arguments": safe_arguments})
         level = (
             "critical"
             if any(f["level"] == "critical" for f in findings)
@@ -314,4 +566,10 @@ class ToolRiskCollector:
             if findings
             else "none"
         )
-        return {"version": 1, "level": level, "incomplete": self.incomplete, "findings": findings}
+        return {
+            "version": 1,
+            "level": level,
+            "incomplete": self.incomplete,
+            "findings": findings,
+            "calls": calls[:MAX_FINDINGS],
+        }

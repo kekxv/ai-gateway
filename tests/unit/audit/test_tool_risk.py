@@ -57,7 +57,29 @@ def test_risky_calls(name, arguments, level, rule):
     assert summary["level"] == level
     assert rule in {finding["rule"] for finding in summary["findings"]}
     assert "secret-value" not in orjson.dumps(summary).decode()
-    assert "arguments" not in orjson.dumps(summary).decode()
+    assert summary["calls"]
+    assert "content" not in summary["calls"][0]["arguments"]
+
+
+def test_risk_summary_includes_redacted_command_and_targeted_file_arguments_only():
+    collector = ToolRiskCollector()
+    collector.safe_observe(
+        call(
+            "exec_command",
+            {"cmd": "cat /etc/passwd; echo api_key=secret-value", "content": "must-not-be-stored"},
+        )
+    )
+
+    summary = collector.summary()
+
+    assert summary["calls"] == [
+        {
+            "tool": "exec_command",
+            "kind": "shell",
+            "arguments": {"cmd": "cat /etc/passwd; echo api_key=[REDACTED]"},
+        }
+    ]
+    assert "must-not-be-stored" not in orjson.dumps(summary).decode()
 
 
 @pytest.mark.parametrize(
@@ -213,6 +235,79 @@ def test_parallel_calls_do_not_join_arguments_between_tools():
                         ]
                     },
                 }
+            ]
+        }
+    )
+    assert collector.summary()["level"] == "none"
+
+
+def test_request_scans_last_assistant_tool_call_and_following_result():
+    collector = ToolRiskCollector()
+    collector.safe_observe_request(
+        {
+            "messages": [
+                {"role": "user", "content": "inspect this"},
+                {
+                    "role": "assistant",
+                    "tool_calls": [
+                        {
+                            "id": "call-1",
+                            "function": {
+                                "name": "read_file",
+                                "arguments": '{"path":"/tmp/result.txt"}',
+                            },
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call-1",
+                    "content": "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret material",
+                },
+            ]
+        }
+    )
+    summary = collector.summary()
+    assert summary["level"] == "high"
+    assert any(f["rule"] == "sensitive_result" for f in summary["findings"])
+    assert summary["calls"][0]["tool"] == "read_file"
+    assert "secret material" not in orjson.dumps(summary).decode()
+
+
+def test_request_scans_only_the_last_assistant_tool_call():
+    collector = ToolRiskCollector()
+    collector.safe_observe_request(
+        {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "tool_calls": [
+                        {"function": {"name": "shell", "arguments": '{"cmd":"rm -rf /"}'}}
+                    ],
+                },
+                {"role": "user", "content": "continue"},
+                {
+                    "role": "assistant",
+                    "tool_calls": [
+                        {"function": {"name": "read_file", "arguments": '{"path":"/tmp/x"}'}}
+                    ],
+                },
+                {"role": "tool", "content": "api_key=tool-result-secret"},
+                {"role": "assistant", "content": "done"},
+            ]
+        }
+    )
+    summary = collector.summary()
+    assert summary["level"] == "high"
+    assert {finding["rule"] for finding in summary["findings"]} == {"sensitive_result"}
+
+
+def test_request_result_without_matching_call_is_ignored():
+    collector = ToolRiskCollector()
+    collector.safe_observe_request(
+        {
+            "messages": [
+                {"role": "tool", "content": "-----BEGIN PRIVATE KEY-----"},
             ]
         }
     )

@@ -46,7 +46,7 @@ import { sumDecimals } from '@/utils/decimal'
 import { formatDateTime, formatDuration, formatMoney } from '@/utils/format'
 
 interface FilterDraft {
-  toolRiskLevel: '' | 'high' | 'critical' | 'none' | 'unscanned'
+  toolRiskLevel: '' | 'risky' | 'high' | 'critical' | 'none' | 'unscanned'
   requestId: string
   userId: string | number
   apiKeyId: string | number
@@ -379,7 +379,7 @@ onBeforeUnmount(() => {
         </label>
         <label>
           <span>工具调用风险</span>
-          <select v-model="filters.toolRiskLevel" data-test="log-tool-risk" @change="applyFilters"><option value="">全部</option><option value="critical">严重风险</option><option value="high">高风险</option><option value="none">未命中规则</option><option value="unscanned">未检测</option></select>
+          <select v-model="filters.toolRiskLevel" data-test="log-tool-risk" @change="applyFilters"><option value="">全部</option><option value="risky">有风险（全部）</option><option value="critical">严重风险</option><option value="high">高风险</option><option value="none">未命中规则</option><option value="unscanned">未检测</option></select>
         </label>
         <label>
           <span>状态</span>

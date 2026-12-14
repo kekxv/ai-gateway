@@ -12,6 +12,7 @@ import type {
   ProviderResponse,
   RequestLogDetail,
   RequestLogSummary,
+  ToolRiskSummary,
   UserRequestLogSummary,
   UserResponse,
 } from '@/api/types'
@@ -692,8 +693,33 @@ it('列表标记工具风险、显示命中原因并传递风险筛选', async (
     riskFilter = new URL(request.url).searchParams.get('tool_risk_level')
     return HttpResponse.json({ items: [], next_cursor: null })
   }))
-  await wrapper.get('[data-test="log-tool-risk"]').setValue('critical')
+  await wrapper.get('[data-test="log-tool-risk"]').setValue('risky')
   await flushPromises()
-  expect(riskFilter).toBe('critical')
+  expect(riskFilter).toBe('risky')
+  wrapper.unmount()
+})
+
+it('风险详情以浅色高亮代码块展示脱敏后的工具调用方式', async () => {
+  const risk: ToolRiskSummary = {
+    version: 1,
+    level: 'high',
+    incomplete: false,
+    findings: [{ rule: 'system_read', level: 'high', reason: '访问系统账号或安全配置文件' }],
+    calls: [{ tool: 'exec_command', kind: 'shell', arguments: { cmd: 'cat /etc/passwd' } }],
+  }
+  const riskyDetail: RequestLogDetail = {
+    ...detail,
+    tool_risk_level: 'high',
+    tool_risk: risk,
+  }
+  const wrapper = await mountLogs([{ ...firstLog, tool_risk_level: 'high', tool_risk: risk }])
+  server.use(http.get('/admin/request-logs/:requestId', () => HttpResponse.json(riskyDetail)))
+  await wrapper.get(`[data-test="inspect-log-${firstLog.id}"]`).trigger('click')
+  await flushPromises()
+  const call = wrapper.get('[data-test="tool-risk-call-0"]')
+  expect(call.text()).toContain('exec_command')
+  expect(call.get('pre').text()).toContain('cat /etc/passwd')
+  expect(call.get('.syntax-command').text()).toBe('cat')
+  expect(call.get('pre').element.className).toContain('risk-code')
   wrapper.unmount()
 })
