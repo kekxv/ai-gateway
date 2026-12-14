@@ -151,6 +151,7 @@ def test_schema_contains_exact_tables_and_columns() -> None:
             "start_time",
             "end_time",
             "effective_at",
+            "max_input_tokens",
             "input_price_per_million",
             "output_price_per_million",
             "cache_read_price_per_million",
