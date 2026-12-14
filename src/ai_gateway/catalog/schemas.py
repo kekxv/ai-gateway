@@ -376,6 +376,7 @@ class ModelTimePriceRuleInput(BaseModel):
     start_time: time
     end_time: time
     effective_at: datetime | None = None
+    max_input_tokens: int | None = Field(default=None, ge=1)
     input_price_per_million: Price
     output_price_per_million: Price
     cache_read_price_per_million: Price = Decimal("0")

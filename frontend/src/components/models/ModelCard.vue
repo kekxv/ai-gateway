@@ -165,13 +165,16 @@ const routesExpanded = computed({
 const hasPriceTiers = computed(
   () =>
     (props.model.price_tiers?.length ?? 0) > 0 ||
-    (props.model.public_price_tiers?.length ?? 0) > 0,
+    (props.model.public_price_tiers?.length ?? 0) > 0 ||
+    (props.model.time_price_rules?.length ?? 0) > 0,
 )
+const hasTimePriceRules = computed(() => (props.model.time_price_rules?.length ?? 0) > 0)
 
 const priceTierSummary = computed(() => {
   const publicTierCount = props.model.public_price_tiers?.length ?? 0
   const internalTierCount = props.model.price_tiers?.length ?? 0
   if (publicTierCount > 0) return `公开价格 · ${String(publicTierCount)} 个分段`
+  if (internalTierCount === 0 && (props.model.time_price_rules?.length ?? 0) > 0) return `时段价格 · ${String(props.model.time_price_rules?.length)} 条规则`
   return `分段价格 · ${String(internalTierCount)} 个分段`
 })
 
@@ -365,7 +368,19 @@ async function copyToClipboard(text: string, field: string): Promise<void> {
             </dl>
           </div>
         </div>
-        <div v-else-if="!hasPriceTiers" class="basic-info">
+        <div v-if="priceDetailsExpanded && hasTimePriceRules" class="price-tiers">
+          <div class="section-title">早晚高峰价格（北京时间）</div>
+          <div v-for="(rule, index) in model.time_price_rules" :key="rule.id" class="price-tier" :data-test="`model-time-price-rule-${String(index)}`">
+            <div class="price-tier__header"><ElTag size="small" type="warning" effect="plain">{{ rule.start_time.slice(0, 5) }}–{{ rule.end_time.slice(0, 5) }}</ElTag><ElTag size="small" effect="plain">{{ tierLabel(rule.max_input_tokens ?? null) }}</ElTag><span class="time-rule-days">{{ rule.weekdays.map(day => ['一', '二', '三', '四', '五', '六', '日'][day]).join('、') }}</span></div>
+            <dl class="price-tier__prices">
+              <div class="price-metric"><dt class="price-metric__label">输入</dt><dd class="price-metric__value">{{ formatMoney(rule.input_price_per_million) }}</dd></div>
+              <div class="price-metric"><dt class="price-metric__label">输出</dt><dd class="price-metric__value">{{ formatMoney(rule.output_price_per_million) }}</dd></div>
+              <div class="price-metric"><dt class="price-metric__label">缓存读取</dt><dd class="price-metric__value">{{ formatMoney(rule.cache_read_price_per_million) }}</dd></div>
+              <div class="price-metric"><dt class="price-metric__label">缓存写入</dt><dd class="price-metric__value">{{ formatMoney(rule.cache_write_price_per_million) }}</dd></div>
+            </dl>
+          </div>
+        </div>
+        <div v-if="(model.price_tiers?.length ?? 0) === 0 && (model.public_price_tiers?.length ?? 0) === 0" class="basic-info">
           <div class="info-item">
             <span class="label">输入价格：</span>
             <span class="value">{{ formatMoney(model.input_price_per_million) }}</span>

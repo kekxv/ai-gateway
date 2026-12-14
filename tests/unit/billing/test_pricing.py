@@ -199,6 +199,68 @@ def test_cost_uses_matching_configured_weekday_time_rule() -> None:
     ) == Decimal("12.00000000")
 
 
+def test_context_and_time_prices_are_selected_together_for_costs() -> None:
+    model = _tiered_model()
+    model.time_price_rules = [
+        ModelTimePriceRule(
+            weekdays=127,
+            start_time=time(9),
+            end_time=time(21),
+            max_input_tokens=272_000,
+            input_price_per_million=Decimal("2"),
+            output_price_per_million=Decimal("0"),
+            cache_read_price_per_million=Decimal("0"),
+            cache_write_price_per_million=Decimal("0"),
+        ),
+        ModelTimePriceRule(
+            weekdays=127,
+            start_time=time(9),
+            end_time=time(21),
+            max_input_tokens=None,
+            input_price_per_million=Decimal("8"),
+            output_price_per_million=Decimal("0"),
+            cache_read_price_per_million=Decimal("0"),
+            cache_write_price_per_million=Decimal("0"),
+        ),
+        ModelTimePriceRule(
+            weekdays=127,
+            start_time=time(21),
+            end_time=time(23, 59, 59),
+            max_input_tokens=272_000,
+            input_price_per_million=Decimal("1"),
+            output_price_per_million=Decimal("0"),
+            cache_read_price_per_million=Decimal("0"),
+            cache_write_price_per_million=Decimal("0"),
+        ),
+        ModelTimePriceRule(
+            weekdays=127,
+            start_time=time(21),
+            end_time=time(23, 59, 59),
+            max_input_tokens=None,
+            input_price_per_million=Decimal("4"),
+            output_price_per_million=Decimal("0"),
+            cache_read_price_per_million=Decimal("0"),
+            cache_write_price_per_million=Decimal("0"),
+        ),
+    ]
+    model.time_price_rules.reverse()
+
+    short_context = CanonicalUsage(272_000, 0, 0)
+    long_context = CanonicalUsage(272_001, 0, 0)
+    assert calculate_cost(
+        model, short_context, at=datetime(2026, 8, 17, 1, tzinfo=UTC)
+    ) == Decimal("0.54400000")
+    assert calculate_cost(
+        model, long_context, at=datetime(2026, 8, 17, 1, tzinfo=UTC)
+    ) == Decimal("2.17600800")
+    assert calculate_cost(
+        model, short_context, at=datetime(2026, 8, 17, 15, tzinfo=UTC)
+    ) == Decimal("0.27200000")
+    assert calculate_cost(
+        model, long_context, at=datetime(2026, 8, 17, 15, tzinfo=UTC)
+    ) == Decimal("1.08800400")
+
+
 def test_lifetime_zero_prices_and_legacy_remainder_are_not_double_charged() -> None:
     assert calculate_cost(
         input_price=Decimal(2),

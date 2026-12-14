@@ -600,6 +600,7 @@ export interface ModelTimePriceRuleInput {
   start_time: string
   end_time: string
   effective_at?: string | null
+  max_input_tokens?: number | null
   input_price_per_million: string
   output_price_per_million: string
   cache_read_price_per_million: string

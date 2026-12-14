@@ -53,6 +53,8 @@ interface PriceTierRow {
 
 interface TimePriceRuleRow {
   key: number
+  maxInputValue: number | null
+  maxInputUnit: TierLimitUnit
   weekdays: number[]
   startTime: string
   endTime: string
@@ -142,7 +144,7 @@ function tierLimitState(maxInputTokens: number | null): {
     : { value: maxInputTokens, unit: 'token' }
 }
 
-function tierLimitTokens(row: PriceTierRow): number | null {
+function tierLimitTokens(row: Pick<PriceTierRow, 'maxInputValue' | 'maxInputUnit'>): number | null {
   if (row.maxInputValue === null) return null
   if (row.maxInputUnit === 'token') return row.maxInputValue
 
@@ -163,7 +165,7 @@ function tierLimitTokens(row: PriceTierRow): number | null {
   return Number(digits / divisor)
 }
 
-function changeTierLimitUnit(row: PriceTierRow, event: Event): void {
+function changeTierLimitUnit(row: Pick<PriceTierRow, 'maxInputValue' | 'maxInputUnit'>, event: Event): void {
   const target = event.target
   if (!(target instanceof HTMLSelectElement)) return
   const nextUnit: TierLimitUnit = target.value === 'k' ? 'k' : 'token'
@@ -300,6 +302,10 @@ function resetForm(): void {
   timePriceRules.value =
     model?.time_price_rules?.map((rule) => ({
       key: nextTimeRuleKey++,
+      ...(() => {
+        const state = tierLimitState(rule.max_input_tokens ?? null)
+        return { maxInputValue: state.value, maxInputUnit: state.unit }
+      })(),
       weekdays: [...rule.weekdays],
       startTime: rule.start_time,
       endTime: rule.end_time,
@@ -356,6 +362,38 @@ function applyPricePreset(preset: ProviderModelPricePreset): void {
   } else {
     priceTiers.value = []
   }
+  const periodKeys = ['input_price_per_million', 'output_price_per_million', 'cache_read_price_per_million', 'cache_write_price_per_million', 'cache_write_30m_price_per_million', 'cache_write_12h_price_per_million'] as const
+  const hasPeakRate = periodKeys.some(key => prices[`peak_${key}`] !== prices[key] || prices[`off_peak_${key}`] !== prices[key])
+    || periodKeys.some(key => prices[`long_context_peak_${key}`] !== prices[`long_context_${key}`] || prices[`long_context_off_peak_${key}`] !== prices[`long_context_${key}`])
+  if (hasPeakRate) {
+    const allDays = [0, 1, 2, 3, 4, 5, 6]
+    const buildRule = (startTime: string, endTime: string, period: 'peak' | 'off_peak', maxInputTokens: number | null, isLong: boolean): TimePriceRuleRow => {
+      const baseField = (key: typeof periodKeys[number]) => isLong ? `long_context_${key}` as const : key
+      const periodField = (key: typeof periodKeys[number]) => isLong ? `long_context_${period}_${key}` as const : `${period}_${key}` as const
+      const base = (key: typeof periodKeys[number]) => prices[baseField(key)] ?? prices[key]
+      const pick = (key: typeof periodKeys[number]) => prices[periodField(key)] ?? base(key) ?? ''
+      const limit = tierLimitState(maxInputTokens)
+      return {
+      key: nextTimeRuleKey++, weekdays: allDays, startTime, endTime, effectiveAt: '',
+      maxInputValue: limit.value, maxInputUnit: limit.unit,
+      inputPrice: pick('input_price_per_million') || '0',
+      outputPrice: pick('output_price_per_million') || '0',
+      cacheReadPrice: pick('cache_read_price_per_million') || '0',
+      cacheWritePrice: pick('cache_write_price_per_million') || '0',
+      cacheWrite30mPrice: pick('cache_write_30m_price_per_million'),
+      cacheWrite12hPrice: pick('cache_write_12h_price_per_million'),
+      error: '',
+      }
+    }
+    const times = [['00:00:00', '09:00:00', 'off_peak'], ['09:00:00', '21:00:00', 'peak'], ['21:00:00', '23:59:59', 'off_peak']] as const
+    const shortLimit = longInput == null ? null : preset.short_context_max_tokens ?? 272000
+    timePriceRules.value = times.flatMap(([start, end, period]) => [
+      buildRule(start, end, period, shortLimit, false),
+      ...(longInput == null ? [] : [buildRule(start, end, period, null, true)]),
+    ])
+  } else if (longInput == null) {
+    timePriceRules.value = []
+  }
   selectedPricePresetId.value = preset.id
 }
 
@@ -409,6 +447,8 @@ function removePriceTier(index: number): void {
 function addTimePriceRule(): void {
   timePriceRules.value.push({
     key: nextTimeRuleKey++,
+    maxInputValue: null,
+    maxInputUnit: 'k',
     weekdays: [0, 1, 2, 3, 4],
     startTime: '09:00:00',
     endTime: '12:00:00',
@@ -473,6 +513,7 @@ function timePriceRulePayload(): ModelTimePriceRuleInput[] {
     start_time: rule.startTime,
     end_time: rule.endTime,
     effective_at: rule.effectiveAt === '' ? null : rule.effectiveAt,
+    max_input_tokens: tierLimitTokens(rule),
     input_price_per_million: rule.inputPrice,
     output_price_per_million: rule.outputPrice,
     cache_read_price_per_million: rule.cacheReadPrice,
@@ -491,6 +532,7 @@ function timePriceRulesChanged(model: ModelResponse): boolean {
       rule.effective_at === null || rule.effective_at === undefined
         ? null
         : rule.effective_at.slice(0, 16),
+    max_input_tokens: rule.max_input_tokens ?? null,
     input_price_per_million: normalizeDecimalInput(rule.input_price_per_million),
     output_price_per_million: normalizeDecimalInput(rule.output_price_per_million),
     cache_read_price_per_million: normalizeDecimalInput(rule.cache_read_price_per_million),
@@ -566,6 +608,7 @@ function validate(): string | null {
     if (
       row.weekdays.length === 0 ||
       row.startTime >= row.endTime ||
+      (row.maxInputValue !== null && (!Number.isSafeInteger(tierLimitTokens(row)) || (tierLimitTokens(row) ?? 0) < 1)) ||
       [row.cacheWrite30mPrice, row.cacheWrite12hPrice].some((price) => price.trim() !== '' && !decimalPattern.test(price.trim())) ||
       [row.inputPrice, row.outputPrice, row.cacheReadPrice, row.cacheWritePrice].some(
         (price) => !decimalPattern.test(price),
@@ -894,7 +937,7 @@ function submitForm(): void {
           <div class="section-heading">
             <div>
               <h3 id="model-time-price-heading">按时段计费</h3>
-              <p>按北京时间匹配；未命中任何规则时使用基础价格或分段价格。</p>
+              <p>按北京时间和输入上下文长度匹配。预设默认按 09:00–21:00 高峰、其余时段低峰填入；请按供应商实际计价时段调整。</p>
             </div>
             <ElButton data-test="add-model-time-price-rule" plain :disabled="submitting" @click="addTimePriceRule">
               <ElIcon><Plus /></ElIcon>添加时段
@@ -908,6 +951,14 @@ function submitForm(): void {
                 <ElIcon><Delete /></ElIcon>移除
               </ElButton>
             </div>
+            <ElFormItem label="上下文长度上限（可选）" hint="留空表示不限长度；可与短、长上下文分段同时使用。">
+              <div class="tier-limit-input">
+                <ElInputNumber v-model="rule.maxInputValue" :data-test="`model-time-rule-context-limit-${String(index)}`" :min="rule.maxInputUnit === 'k' ? 0.001 : 1" :step="1" controls-position="right" placeholder="不限长度" />
+                <select :value="rule.maxInputUnit" class="tier-limit-unit" :data-test="`model-time-rule-context-unit-${String(index)}`" :aria-label="`时段 ${String(index + 1)} 长度单位`" :disabled="submitting" @change="changeTierLimitUnit(rule, $event)">
+                  <option value="token">Token</option><option value="k">K</option>
+                </select>
+              </div>
+            </ElFormItem>
             <ElFormItem label="适用星期" :error="rule.error">
               <div class="weekday-checkboxes">
                 <label v-for="(label, day) in weekdayLabels" :key="label">
@@ -920,7 +971,7 @@ function submitForm(): void {
               <ElFormItem label="开始时间"><ElInput v-model="rule.startTime" :data-test="`model-time-rule-start-${String(index)}`" placeholder="09:00:00" /></ElFormItem>
               <ElFormItem label="结束时间"><ElInput v-model="rule.endTime" :data-test="`model-time-rule-end-${String(index)}`" placeholder="12:00:00" /></ElFormItem>
               <ElFormItem label="生效时间（可选）"><ElInput v-model="rule.effectiveAt" type="datetime-local" /></ElFormItem>
-              <ElFormItem label="输入价格"><ElInput v-model="rule.inputPrice" inputmode="decimal" /></ElFormItem>
+              <ElFormItem label="输入价格"><ElInput v-model="rule.inputPrice" :data-test="`model-time-rule-input-${String(index)}`" inputmode="decimal" /></ElFormItem>
               <ElFormItem label="输出价格"><ElInput v-model="rule.outputPrice" inputmode="decimal" /></ElFormItem>
               <ElFormItem label="缓存读取价格"><ElInput v-model="rule.cacheReadPrice" inputmode="decimal" /></ElFormItem>
               <ElFormItem label="缓存写入价格"><ElInput v-model="rule.cacheWritePrice" inputmode="decimal" /></ElFormItem>

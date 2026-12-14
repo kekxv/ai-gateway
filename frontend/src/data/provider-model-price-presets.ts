@@ -4,6 +4,12 @@ type PriceFields = Pick<ProviderModelCreate,
   | 'long_context_input_price_per_million' | 'long_context_output_price_per_million'
   | 'long_context_cache_read_price_per_million' | 'long_context_cache_write_price_per_million'
   | 'long_context_cache_write_30m_price_per_million' | 'long_context_cache_write_12h_price_per_million'
+  | 'long_context_peak_input_price_per_million' | 'long_context_peak_output_price_per_million'
+  | 'long_context_peak_cache_read_price_per_million' | 'long_context_peak_cache_write_price_per_million'
+  | 'long_context_peak_cache_write_30m_price_per_million' | 'long_context_peak_cache_write_12h_price_per_million'
+  | 'long_context_off_peak_input_price_per_million' | 'long_context_off_peak_output_price_per_million'
+  | 'long_context_off_peak_cache_read_price_per_million' | 'long_context_off_peak_cache_write_price_per_million'
+  | 'long_context_off_peak_cache_write_30m_price_per_million' | 'long_context_off_peak_cache_write_12h_price_per_million'
   | 'input_price_per_million' | 'output_price_per_million'
   | 'cache_read_price_per_million' | 'cache_write_price_per_million'
   | 'cache_write_30m_price_per_million' | 'cache_write_12h_price_per_million'
@@ -38,6 +44,12 @@ function rate(input: string, output: string, cacheRead: string | null = null): P
     long_context_input_price_per_million: null, long_context_output_price_per_million: null,
     long_context_cache_read_price_per_million: null, long_context_cache_write_price_per_million: null,
     long_context_cache_write_30m_price_per_million: null, long_context_cache_write_12h_price_per_million: null,
+    long_context_peak_input_price_per_million: null, long_context_peak_output_price_per_million: null,
+    long_context_peak_cache_read_price_per_million: null, long_context_peak_cache_write_price_per_million: null,
+    long_context_peak_cache_write_30m_price_per_million: null, long_context_peak_cache_write_12h_price_per_million: null,
+    long_context_off_peak_input_price_per_million: null, long_context_off_peak_output_price_per_million: null,
+    long_context_off_peak_cache_read_price_per_million: null, long_context_off_peak_cache_write_price_per_million: null,
+    long_context_off_peak_cache_write_30m_price_per_million: null, long_context_off_peak_cache_write_12h_price_per_million: null,
     input_price_per_million: input, output_price_per_million: output,
     cache_read_price_per_million: cacheRead, cache_write_price_per_million: null,
     cache_write_30m_price_per_million: null, cache_write_12h_price_per_million: null,
@@ -94,7 +106,11 @@ function openAiPreset(
       'input_price_per_million', 'output_price_per_million', 'cache_read_price_per_million',
       'cache_write_price_per_million', 'cache_write_30m_price_per_million',
       'cache_write_12h_price_per_million',
-    ] as const) prices[`long_context_${key}`] = long?.prices[key] ?? null
+    ] as const) {
+      prices[`long_context_${key}`] = long?.prices[key] ?? null
+      prices[`long_context_peak_${key}`] = long?.prices[key] ?? null
+      prices[`long_context_off_peak_${key}`] = long?.prices[key] ?? null
+    }
     modes.push({ id, label: short.label.replace(/ · (?:短|长)上下文$/, ''), prices })
   }
   const standard = modes.find(mode => mode.id === 'standard') ?? modes[0]

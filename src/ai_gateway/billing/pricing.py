@@ -31,6 +31,7 @@ class TimePriceRule(PricedModel, Protocol):
     weekdays: int
     start_time: time
     end_time: time
+    max_input_tokens: int | None
 
 
 def total_input_tokens(usage: CanonicalUsage) -> int:
@@ -67,7 +68,9 @@ def select_price_tier(model: PricedModel, usage: CanonicalUsage) -> PricedModel:
     raise ValueError("model price tiers do not include an unbounded tier")
 
 
-def select_time_price_rule(model: PricedModel, at: datetime) -> TimePriceRule | None:
+def select_time_price_rule(
+    model: PricedModel, at: datetime, usage: CanonicalUsage | None = None
+) -> TimePriceRule | None:
     """Return the configured Beijing-time rule matching the timestamp."""
 
     from zoneinfo import ZoneInfo
@@ -76,6 +79,7 @@ def select_time_price_rule(model: PricedModel, at: datetime) -> TimePriceRule | 
         raise ValueError("pricing timestamp must be timezone-aware")
     local = at.astimezone(ZoneInfo(BEIJING_TIMEZONE))
     weekday_mask = 1 << local.weekday()
+    input_length = total_input_tokens(usage) if usage is not None else None
     try:
         rules = cast(
             tuple[TimePriceRule, ...] | list[TimePriceRule],
@@ -86,17 +90,30 @@ def select_time_price_rule(model: PricedModel, at: datetime) -> TimePriceRule | 
         # Detached legacy callers retain the base-price fallback when the
         # relationship was not preloaded.
         rules = ()
+    matching_rules: list[TimePriceRule] = []
     for rule in rules:
         effective_at = getattr(rule, "effective_at", None)
+        max_input_tokens = getattr(rule, "max_input_tokens", None)
         if (
             rule.weekdays & weekday_mask
             and (
                 effective_at is None or at.replace(tzinfo=None) >= effective_at.replace(tzinfo=None)
             )
             and rule.start_time <= local.time() < rule.end_time
+            and (
+                input_length is None
+                or max_input_tokens is None
+                or input_length <= max_input_tokens
+            )
         ):
-            return rule
-    return None
+            matching_rules.append(rule)
+    matching_rules.sort(
+        key=lambda rule: (
+            getattr(rule, "max_input_tokens", None) is None,
+            getattr(rule, "max_input_tokens", None) or 0,
+        )
+    )
+    return matching_rules[0] if matching_rules else None
 
 
 @overload
@@ -168,7 +185,7 @@ def calculate_cost(
             )
         ):
             raise TypeError("provide either model or explicit prices, not both")
-        selected_time_price = select_time_price_rule(model, at or datetime.now(UTC))
+        selected_time_price = select_time_price_rule(model, at or datetime.now(UTC), usage)
         selected_price = (
             select_price_tier(model, usage) if selected_time_price is None else selected_time_price
         )

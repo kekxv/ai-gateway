@@ -427,6 +427,7 @@ class ModelTimePriceRule(Base):
     start_time: Mapped[time] = mapped_column()
     end_time: Mapped[time] = mapped_column()
     effective_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    max_input_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     input_price_per_million: Mapped[Decimal] = mapped_column(Numeric(20, 8))
     output_price_per_million: Mapped[Decimal] = mapped_column(Numeric(20, 8))
     cache_read_price_per_million: Mapped[Decimal] = mapped_column(Numeric(20, 8))

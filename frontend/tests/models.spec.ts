@@ -274,6 +274,24 @@ describe('模型管理', () => {
     ])
     wrapper.unmount()
   })
+  it('模型价格匹配会把峰谷报价映射为可编辑并参与计费的时段规则', async () => {
+    const wrapper = mount(ModelFormDrawer, { props: { modelValue: true, model: null, submitting: false } })
+    await flushPromises()
+    await wrapper.get('[data-test="model-canonical-name"]').setValue('deepseek-v4-flash')
+    await wrapper.get('[data-test="model-display-name"]').setValue('DeepSeek V4 Flash')
+    await wrapper.get('[data-test="auto-match-model-price"]').trigger('click')
+    expect(wrapper.findAll('[data-test^="model-time-rule-context-limit-"]')).toHaveLength(3)
+    expect((wrapper.get('[data-test="model-time-rule-input-1"]').element as HTMLInputElement).value).toBe('0.3')
+    expect((wrapper.get('[data-test="model-time-rule-input-0"]').element as HTMLInputElement).value).toBe('0.15')
+    await wrapper.get('[data-test="model-submit"]').trigger('click')
+    const payload = wrapper.emitted('submit')?.[0]?.[0] as { time_price_rules?: Array<{ start_time: string; max_input_tokens?: number | null; input_price_per_million: string }> }
+    expect(payload.time_price_rules).toEqual([
+      expect.objectContaining({ start_time: '00:00:00', max_input_tokens: null, input_price_per_million: '0.15' }),
+      expect.objectContaining({ start_time: '09:00:00', max_input_tokens: null, input_price_per_million: '0.3' }),
+      expect.objectContaining({ start_time: '21:00:00', max_input_tokens: null, input_price_per_million: '0.15' }),
+    ])
+    wrapper.unmount()
+  })
   it('通过独立懒加载路由提供模型页面', async () => {
     const shellRoute = routes.find((route) => route.path === '/')
     const modelRoute = shellRoute?.children?.find((route) => route.name === 'models')
@@ -543,6 +561,7 @@ describe('模型管理', () => {
             start_time: '14:00:00',
             end_time: '18:00:00',
             effective_at: null,
+            max_input_tokens: null,
             input_price_per_million: '0',
             output_price_per_million: '0',
             cache_read_price_per_million: '0',

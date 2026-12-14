@@ -189,6 +189,7 @@ async def test_model_type_and_time_price_rules_round_trip_and_partial_updates(
             "start_time": "09:00:00",
             "end_time": "12:00:00",
             "effective_at": "2026-08-17T00:00:00+08:00",
+            "max_input_tokens": 272000,
             "input_price_per_million": "3.00",
             "output_price_per_million": "9.00",
             "cache_read_price_per_million": "1.00",
