@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Plus, Search } from '@element-plus/icons-vue'
 import {
   ElButton,
@@ -52,6 +52,7 @@ import ViewStyleToggle from '@/components/common/ViewStyleToggle.vue'
 import ModelFormDrawer from '@/components/models/ModelFormDrawer.vue'
 import RouteFormDrawer from '@/components/models/RouteFormDrawer.vue'
 import ModelCard from '@/components/models/ModelCard.vue'
+import { isDeprecatedModelName } from '@/data/provider-model-price-presets'
 import { useAuthStore } from '@/stores/auth'
 
 type ModelOperation = 'edit' | 'delete' | 'disable' | 'toggle'
@@ -71,6 +72,8 @@ const searchText = ref('')
 const modelStatusFilter = ref<ModelStatusFilter>('all')
 const modelViewStyle = ref<'list' | 'card'>(localStorage.getItem('gateway.models.view') === 'card' ? 'card' : 'list')
 const categoryFilter = ref('all')
+const hideDeprecatedModels = ref(localStorage.getItem('gateway.models.hide-deprecated') === 'true')
+watch(hideDeprecatedModels, value => { localStorage.setItem('gateway.models.hide-deprecated', String(value)) })
 const priceComparisonUrl = `${import.meta.env.BASE_URL}model-price-comparison`
 function saveModelViewStyle(value: 'list' | 'card'): void {
   localStorage.setItem('gateway.models.view', value)
@@ -124,6 +127,7 @@ const filteredModels = computed(() => {
     )
   }
   if (categoryFilter.value !== 'all') result = result.filter((model) => (model.category ?? 'custom') === categoryFilter.value)
+  if (hideDeprecatedModels.value) result = result.filter((model) => !isDeprecatedModelName(model.canonical_name))
   return [...result].sort(
     (left, right) =>
       left.display_name.localeCompare(right.display_name, 'zh-CN') ||
@@ -808,6 +812,7 @@ onBeforeUnmount(() => {
             <option value="all">全部分类</option>
             <option v-for="category in [...new Set(models.map(model => model.category ?? 'custom'))].sort()" :key="category" :value="category">{{ category }}</option>
           </select>
+          <label v-if="auth.isAdmin" class="deprecated-model-filter"><input v-model="hideDeprecatedModels" type="checkbox" data-test="hide-deprecated-models">隐藏过时模型</label>
           <ElInput
             v-model="searchText"
             data-test="model-search"
@@ -1128,7 +1133,11 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 1rem;
   align-items: center;
+  flex-wrap: wrap;
 }
+
+.deprecated-model-filter { display: inline-flex; align-items: center; gap: .35rem; color: var(--gateway-muted); font-size: .8rem; white-space: nowrap; }
+.deprecated-model-filter input { accent-color: #2563eb; }
 
 .model-search {
   width: min(100%, 25rem);

@@ -16,9 +16,10 @@ import { createModelRoute, listModels, listModelRoutes } from '@/api/models'
 import { ApiError } from '@/api/client'
 import type { AdditionalModelRate, ModelType, ProviderModel, ProviderModelCreate } from '@/api/types'
 import PageHeader from '@/components/common/PageHeader.vue'
+import PricePresetSelect from '@/components/models/PricePresetSelect.vue'
 import ViewStyleToggle from '@/components/common/ViewStyleToggle.vue'
 import { multiplyDecimals } from '@/utils/decimal'
-import { PROVIDER_MODEL_PRICE_PRESETS, PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT, type ProviderModelPricePreset } from '@/data/provider-model-price-presets'
+import { isDeprecatedModelName, PROVIDER_MODEL_PRICE_PRESETS, PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT, type ProviderModelPricePreset } from '@/data/provider-model-price-presets'
 
 const route = useRoute()
 const providerId = computed(() => Number(route.params.providerId))
@@ -41,6 +42,8 @@ const reasoningUpdating = ref<number | null>(null)
 const editing = ref<ProviderModel | null>(null)
 const formOpen = ref(false)
 const search = ref('')
+const hideDeprecatedProviderModels = ref(localStorage.getItem('gateway.provider-models.hide-deprecated') === 'true')
+watch(hideDeprecatedProviderModels, value => { localStorage.setItem('gateway.provider-models.hide-deprecated', String(value)) })
 const viewStyle = ref<'list' | 'card'>(localStorage.getItem('gateway.provider-models.view') === 'card' ? 'card' : 'list')
 const selectedPresetId = ref('')
 const selectedPriceVariantId = ref('')
@@ -113,7 +116,8 @@ function findPricePreset(value: string): ProviderModelPricePreset | undefined {
     .sort((left, right) => right.alias.length - left.alias.length)[0]?.item
 }
 function presetPrices(item: ProviderModelPricePreset, variantId: string): Partial<ProviderModelCreate> {
-  const values = item.variants?.find(value => value.id === variantId)?.prices ?? item
+  const variant = item.variants?.find(value => value.id === variantId)
+  const values = variant?.prices ?? item
   const prices = Object.fromEntries(allPriceFieldKeys.map(key => [key, null])) as Partial<ProviderModelCreate>
   for (const [key] of periodPriceFields) {
     prices[key] = values[key]
@@ -125,7 +129,8 @@ function presetPrices(item: ProviderModelPricePreset, variantId: string): Partia
     prices[`long_context_off_peak_${key}`] = values[`long_context_${key}`]
   }
   prices.short_context_max_tokens = item.short_context_max_tokens ?? null
-  prices.additional_rates = item.additional_rates?.map(rate => ({ ...rate })) ?? null
+  prices.additional_rates = variant?.additional_rates?.map(rate => ({ ...rate }))
+    ?? item.additional_rates?.map(rate => ({ ...rate })) ?? null
   return prices
 }
 function applyPricePreset(item: ProviderModelPricePreset, variantId: string): void {
@@ -237,7 +242,8 @@ const reasoningSelection = computed({
   set: (value: string) => { draft.value.pi_reasoning = value === 'unset' ? null : value === 'true' },
 })
 const filtered = computed(() => models.value.filter(m =>
-  [m.upstream_name, m.display_name ?? ''].some(v => v.toLowerCase().includes(search.value.toLowerCase()))))
+  (!hideDeprecatedProviderModels.value || !isDeprecatedModelName(m.upstream_name))
+  && [m.upstream_name, m.display_name ?? ''].some(v => v.toLowerCase().includes(search.value.toLowerCase()))))
 async function load(): Promise<void> {
   if (saving.value || quickPricing.value !== null || reasoningUpdating.value !== null) return
   controller.abort()
@@ -387,6 +393,7 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
       <div class="toolbar-search"><ElInput v-model="search" placeholder="搜索上游模型、内部名称" aria-label="搜索上游模型"><template #prefix><ElIcon><Search /></ElIcon></template></ElInput></div>
       <div class="toolbar-actions">
         <ViewStyleToggle :model-value="viewStyle" label="供应商模型" @update:model-value="saveViewStyle" />
+        <label class="deprecated-filter"><input v-model="hideDeprecatedProviderModels" type="checkbox" data-test="hide-deprecated-provider-models">隐藏过时模型</label>
         <ElButton type="primary" data-test="create-provider-model" :disabled="saving" @click="edit(null)"><ElIcon><Plus /></ElIcon>添加模型</ElButton>
         <ElButton :loading="loading" :disabled="saving" @click="load">刷新</ElButton>
       </div>
@@ -398,7 +405,7 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
       <table class="models-table">
         <thead><tr><th>上游模型</th><th>计价单位</th><th>输入 / 百万 Token</th><th>输出 / 百万 Token</th><th>关联公共模型</th><th>操作</th></tr></thead>
         <tbody v-for="row in filtered" :key="row.id" :data-test="`provider-model-row-${row.id}`"><tr>
-          <th><div class="model-primary">{{ row.upstream_name }}</div><div class="model-secondary">{{ row.display_name || '未设置内部名称' }}</div></th>
+          <th><div class="model-primary">{{ row.upstream_name }} <ElTag v-if="isDeprecatedModelName(row.upstream_name)" size="small" type="info" effect="plain">过时模型</ElTag></div><div class="model-secondary">{{ row.display_name || '未设置内部名称' }}</div></th>
           <td><ElTag size="small" :type="row.pricing_unit === 'points' ? 'warning' : 'info'">{{ row.pricing_unit === 'points' ? '积分' : '价格' }}</ElTag></td>
           <td class="numeric">{{ effectivePrice(row.input_price_per_million, row.pricing_multiplier) }}</td><td class="numeric">{{ effectivePrice(row.output_price_per_million, row.pricing_multiplier) }}</td>
           <td><div :data-test="`linked-public-models-${row.id}`" class="linked-list">{{ linkedModels(row.id).join('、') || '未关联公共模型' }}</div><div class="association"><select v-model.number="selectedPublicModels[row.id]" aria-label="选择对外模型"><option :value="null">选择已有模型</option><option v-for="model in publicModels" :key="model.id" :value="model.id">{{ model.display_name }}</option></select><ElButton size="small" :disabled="selectedPublicModels[row.id] == null || associating !== null" :loading="associating === row.id" @click="associate(row.id)">关联</ElButton></div></td>
@@ -416,7 +423,7 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
     <div v-else class="models-card-grid">
       <article v-for="row in filtered" :key="row.id" class="upstream-card" :data-test="`provider-model-card-${row.id}`">
         <div class="upstream-card-head">
-          <div class="upstream-identity"><h3>{{ row.display_name || row.upstream_name }}</h3><code>{{ row.upstream_name }}</code></div>
+          <div class="upstream-identity"><h3>{{ row.display_name || row.upstream_name }} <ElTag v-if="isDeprecatedModelName(row.upstream_name)" size="small" type="info" effect="plain">过时模型</ElTag></h3><code>{{ row.upstream_name }}</code></div>
           <ElTag size="small" :type="row.pricing_unit === 'points' ? 'warning' : 'primary'" effect="light">{{ row.pricing_unit === 'points' ? '积分' : '货币' }}</ElTag>
         </div>
         <div class="model-capabilities" aria-label="模型类型"><ElTag v-for="type in row.model_types ?? []" :key="type" size="small" effect="plain">{{ typeLabel(type) }}</ElTag><span v-if="!row.model_types?.length">类型未配置</span></div>
@@ -447,7 +454,7 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
         <fieldset class="type-picker" :disabled="saving"><legend>模型类型 <small>可多选</small></legend><div class="type-options"><button v-for="option in modelTypeOptions" :key="option.value" type="button" :aria-pressed="draft.model_types?.includes(option.value) ?? false" :data-test="`model-type-${option.value}`" @click="draft.model_types = (draft.model_types ?? []).includes(option.value) ? (draft.model_types ?? []).filter(type => type !== option.value) : [...(draft.model_types ?? []), option.value]"><span class="type-check">✓</span>{{ option.label }}</button></div></fieldset>
         <div class="basic-grid"><label>上下文窗口<ElInputNumber v-model="draft.pi_context_window" :min="1" :disabled="saving" controls-position="right" /></label><label>最大输出 Token<ElInputNumber v-model="draft.pi_max_tokens" :min="1" :disabled="saving" controls-position="right" /></label><fieldset class="reasoning-picker" :disabled="saving"><legend>推理能力</legend><ElRadioGroup v-model="reasoningSelection" aria-label="推理能力" data-test="provider-model-reasoning"><ElRadioButton value="unset">未指定</ElRadioButton><ElRadioButton value="true">支持推理</ElRadioButton><ElRadioButton value="false">不支持</ElRadioButton></ElRadioGroup></fieldset></div></section>
         <section class="editor-section"><div class="editor-section-heading"><span>02</span><div><h3>内部费率</h3><p>每百万 Token；留空表示未配置，0 表示免费</p></div><select v-model="draft.pricing_unit" :disabled="saving" data-test="internal-pricing-unit"><option value="money">货币</option><option value="points">积分</option></select></div>
-        <div class="preset-panel"><div><span class="preset-kicker">PRICE PRESETS · {{ PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT }}</span><strong>{{ matchingPreset ? `识别到 ${matchingPreset.provider} ${matchingPreset.model}` : '匹配厂商公开参考价' }}</strong><p v-if="selectedPreset && selectedPreset.long_context_input_price_per_million == null" data-test="missing-long-price">当前预设未提供独立长上下文报价，请按供应商报价填写。</p><p v-if="matchingPreset?.note">{{ matchingPreset.note }}</p><p>{{ draft.pricing_unit === 'points' ? '价格为积分 / 百万 Token；' : '价格为 USD / 百万 Token；' }}按模型匹配，一次填入所选模式的短、长上下文及对应峰谷价格。未单独公布峰谷价时使用相同报价；供应商折扣请手动调整。</p></div><div class="preset-controls"><select v-model="selectedPresetId" data-test="provider-price-preset"><option value="">选择价格预设…</option><optgroup v-for="brand in [...new Set(PROVIDER_MODEL_PRICE_PRESETS.map(item => item.provider))]" :key="brand" :label="brand"><option v-for="item in PROVIDER_MODEL_PRICE_PRESETS.filter(value => value.provider === brand)" :key="item.id" :value="item.id">{{ item.model }}</option></optgroup></select><select v-if="selectedPriceVariants.length" v-model="selectedPriceVariantId" data-test="provider-price-variant" aria-label="计价模式"><option v-for="variant in selectedPriceVariants" :key="variant.id" :value="variant.id">{{ variant.label }}</option></select><ElButton size="small" :disabled="!matchingPreset" data-test="auto-match-provider-price" @click="applyMatchingPreset">自动匹配</ElButton><ElButton size="small" type="primary" plain :disabled="!selectedPresetId" data-test="apply-provider-price-preset" @click="applySelectedPreset">应用预设</ElButton></div><a v-if="selectedPresetId" :href="selectedPreset?.source" target="_blank" rel="noopener noreferrer">查看价格来源 ↗</a></div>
+        <div class="preset-panel"><div><span class="preset-kicker">PRICE PRESETS · {{ PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT }}</span><strong>{{ matchingPreset ? `识别到 ${matchingPreset.provider} ${matchingPreset.model}` : '匹配厂商公开参考价' }}</strong><p v-if="selectedPreset && selectedPreset.long_context_input_price_per_million == null" data-test="missing-long-price">当前预设未提供独立长上下文报价，请按供应商报价填写。</p><p v-if="matchingPreset?.note">{{ matchingPreset.note }}</p><p>{{ draft.pricing_unit === 'points' ? '价格为积分 / 百万 Token；' : '价格为 USD / 百万 Token；' }}按模型匹配，一次填入所选模式的短、长上下文及对应峰谷价格。未单独公布峰谷价时使用相同报价；供应商折扣请手动调整。</p></div><div class="preset-controls"><PricePresetSelect v-model="selectedPresetId" data-test="provider-price-preset" /><select v-if="selectedPriceVariants.length" v-model="selectedPriceVariantId" data-test="provider-price-variant" aria-label="计价模式"><option v-for="variant in selectedPriceVariants" :key="variant.id" :value="variant.id">{{ variant.label }}</option></select><ElButton size="small" :disabled="!matchingPreset" data-test="auto-match-provider-price" @click="applyMatchingPreset">自动匹配</ElButton><ElButton size="small" type="primary" plain :disabled="!selectedPresetId" data-test="apply-provider-price-preset" @click="applySelectedPreset">应用预设</ElButton></div><a v-if="selectedPresetId" :href="selectedPreset?.source" target="_blank" rel="noopener noreferrer">查看价格来源 ↗</a></div>
         <div class="rate-period"><div class="rate-period-heading"><strong>短上下文费率</strong><span>{{ draft.short_context_max_tokens ? `输入 ≤ ${tokens(draft.short_context_max_tokens)} Token` : '未设置上下文分界' }} · {{ draft.pricing_unit === 'points' ? '积分' : 'USD' }} / 百万 Token</span></div><div class="price-grid"><label v-for="[key, title] in periodPriceFields" :key="key"><span>{{ title }}</span><ElInput v-model="draft[key]" :data-test="`internal-${key}`" :disabled="saving" inputmode="decimal" placeholder="未配置" /></label></div></div>
         <div class="pricing-rules basic-grid"><label>上下文价格分界（输入 Token）<ElInputNumber :model-value="draft.short_context_max_tokens ?? null" @update:model-value="draft.short_context_max_tokens = $event ?? null" :min="1" :max="2147483647" :precision="0" :disabled="saving" data-test="short-context-limit" placeholder="不区分上下文档位" /></label><label>计价时区<ElInput v-model="draft.pricing_timezone" :disabled="saving" data-test="pricing-timezone" /></label><label>高峰开始小时（含）<ElInputNumber :model-value="draft.peak_start_hour ?? null" @update:model-value="draft.peak_start_hour = $event ?? null" :min="0" :max="23" :disabled="saving" data-test="peak-start-hour" /></label><label>高峰结束小时（不含）<ElInputNumber :model-value="draft.peak_end_hour ?? null" @update:model-value="draft.peak_end_hour = $event ?? null" :min="0" :max="23" :disabled="saving" data-test="peak-end-hour" /></label><p>上下文分界可按供应商设置，等于分界值使用短上下文价格，超过后使用长上下文价格；匹配价格保留已设分界。
 不设时段时使用标准价格；开始小时大于结束小时表示跨午夜。未配置的峰谷价格沿用标准价格。</p></div>

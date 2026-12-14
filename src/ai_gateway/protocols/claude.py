@@ -1209,7 +1209,31 @@ def _decode_usage(value: Any) -> CanonicalUsage | None:
         usage.get("cache_creation_input_tokens", 0),
         "usage.cache_creation_input_tokens",
     )
-    return CanonicalUsage(input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+    cache_write_tokens_30m = 0
+    cache_write_tokens_12h = 0
+    if "cache_creation" in usage:
+        cache_creation = require_object(usage["cache_creation"], "usage.cache_creation")
+        cache_write_tokens_30m = nonnegative_int(
+            cache_creation.get("ephemeral_5m_input_tokens", 0),
+            "usage.cache_creation.ephemeral_5m_input_tokens",
+        )
+        cache_write_tokens_12h = nonnegative_int(
+            cache_creation.get("ephemeral_1h_input_tokens", 0),
+            "usage.cache_creation.ephemeral_1h_input_tokens",
+        )
+        if cache_write_tokens_30m + cache_write_tokens_12h != cache_write_tokens:
+            raise UnsupportedFeatureError(
+                "usage.cache_creation",
+                "5-minute and 1-hour token counts must match cache_creation_input_tokens",
+            )
+    return CanonicalUsage(
+        input_tokens,
+        output_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
+        cache_write_tokens_30m,
+        cache_write_tokens_12h,
+    )
 
 
 def _encode_usage(usage: CanonicalUsage) -> dict[str, int]:

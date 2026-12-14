@@ -187,6 +187,26 @@ function useCatalog(
 }
 
 describe('模型管理', () => {
+  it('隐藏过时模型与现有模型列表筛选组合使用且不修改模型', async () => {
+    localStorage.removeItem('gateway.models.hide-deprecated')
+    useCatalog([
+      { ...modelFixture, canonical_name: 'claude-opus-4-7', display_name: 'Claude Opus 4.7' },
+      { ...modelFixture, id: 2, canonical_name: 'claude-opus-5-5', display_name: 'Claude Opus 5.5' },
+      { ...modelFixture, id: 3, canonical_name: 'custom', display_name: '本地模型' },
+    ])
+    const wrapper = mount(ModelsView, { attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.get('[data-test="model-card-1"]').text()).toContain('过时模型')
+    await wrapper.get('[data-test="hide-deprecated-models"]').setValue(true)
+    expect(wrapper.find('[data-test="model-card-1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="model-card-2"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="model-card-3"]').exists()).toBe(true)
+    expect(localStorage.getItem('gateway.models.hide-deprecated')).toBe('true')
+    await wrapper.get('[data-test="hide-deprecated-models"]').setValue(false)
+    expect(wrapper.find('[data-test="model-card-1"]').exists()).toBe(true)
+    wrapper.unmount()
+    localStorage.removeItem('gateway.models.hide-deprecated')
+  })
   it('默认显示列表，支持切换卡片并保存样式偏好', async () => {
     localStorage.removeItem('gateway.models.view')
     useCatalog()
@@ -273,6 +293,19 @@ describe('模型管理', () => {
       expect.objectContaining({ max_input_tokens: null, input_price_per_million: '32' }),
     ])
     wrapper.unmount()
+  })
+  it('隐藏过时预设后仍能按旧模型名称自动匹配价格', async () => {
+    localStorage.removeItem('gateway.price-presets.hide-deprecated')
+    const wrapper = mount(ModelFormDrawer, { props: { modelValue: true, model: null, submitting: false } })
+    await flushPromises()
+    await wrapper.get('[data-test="model-canonical-name"]').setValue('gpt-4.1')
+    await wrapper.get('[data-test="model-display-name"]').setValue('GPT-4.1')
+    await wrapper.get('.price-preset-select input[type="checkbox"]').setValue(true)
+    await wrapper.get('[data-test="auto-match-model-price"]').trigger('click')
+    expect((wrapper.get('[data-validation="model-input-price"] input').element as HTMLInputElement).value).toBe('2')
+    expect((wrapper.get('.price-preset-select select').element as HTMLSelectElement).value).toBe('openai-gpt-4-1')
+    wrapper.unmount()
+    localStorage.removeItem('gateway.price-presets.hide-deprecated')
   })
   it('模型价格匹配会把峰谷报价映射为可编辑并参与计费的时段规则', async () => {
     const wrapper = mount(ModelFormDrawer, { props: { modelValue: true, model: null, submitting: false } })

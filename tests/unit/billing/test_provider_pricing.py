@@ -40,6 +40,28 @@ def test_cached_input_counts_toward_context_length_and_zero_is_not_missing():
     ) == Decimal("0.00091800")
 
 
+def test_separated_claude_cache_creation_lifetimes_use_their_own_rates():
+    model = pricing(
+        input_price_per_million="1",
+        short_context_max_tokens=8,
+        long_context_input_price_per_million="1",
+        cache_write_price_per_million="0.125",
+        cache_write_30m_price_per_million="0.125",
+        cache_write_12h_price_per_million="0.2",
+        long_context_cache_write_price_per_million="0.625",
+        long_context_cache_write_30m_price_per_million="0.625",
+        long_context_cache_write_12h_price_per_million="1",
+    )
+
+    assert calculate_provider_cost(
+        model,
+        CanonicalUsage(
+            0, 0, cache_write_tokens=9, cache_write_tokens_30m=4, cache_write_tokens_12h=5
+        ),
+        Decimal("1"),
+    ) == Decimal("0.00001125")
+
+
 @pytest.mark.parametrize(
     "hour, expected", [(8, "0.00003000"), (9, "0.00004500"), (17, "0.00004500"), (18, "0.00003000")]
 )

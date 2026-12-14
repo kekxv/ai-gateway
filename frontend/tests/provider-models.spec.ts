@@ -61,6 +61,25 @@ function setDialogInput(selector: string, value: string): void {
 }
 
 describe('供应商模型内部配置', () => {
+  it('可隐藏过时供应商模型，同时保留当前型号和未识别型号', async () => {
+    localStorage.removeItem('gateway.provider-models.hide-deprecated')
+    server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([
+      { ...internalModel, upstream_name: 'claude-opus-4-7' },
+      { ...internalModel, id: 72, upstream_name: 'claude-opus-5-5' },
+      { ...internalModel, id: 73, upstream_name: 'custom-model' },
+    ])))
+    const wrapper = await open()
+    expect(wrapper.get('[data-test="provider-model-row-71"]').text()).toContain('过时模型')
+    await wrapper.get('[data-test="hide-deprecated-provider-models"]').setValue(true)
+    expect(wrapper.find('[data-test="provider-model-row-71"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="provider-model-row-72"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="provider-model-row-73"]').exists()).toBe(true)
+    expect(localStorage.getItem('gateway.provider-models.hide-deprecated')).toBe('true')
+    await wrapper.get('[data-test="hide-deprecated-provider-models"]').setValue(false)
+    expect(wrapper.find('[data-test="provider-model-row-71"]').exists()).toBe(true)
+    wrapper.unmount()
+    localStorage.removeItem('gateway.provider-models.hide-deprecated')
+  })
   it('在供应商内页显示内部积分和模型，不混合对外售价', async () => {
     const wrapper = await open()
     expect(wrapper.text()).toContain('native-chat')
@@ -400,6 +419,69 @@ it('Gemini 3.1 Pro 匹配已核对的两档报价和 200k 分界', async () => {
   expect((wrapper.get('[data-test="internal-long_context_input_price_per_million"]').element as HTMLInputElement).value).toBe('4')
   expect((wrapper.get('[data-test="internal-long_context_output_price_per_million"]').element as HTMLInputElement).value).toBe('18')
   expect((wrapper.get('[data-test="short-context-limit"] input').element as HTMLInputElement).value).toBe('200000')
+  wrapper.unmount()
+})
+
+it.each([
+  ['claude-opus-5-5', '4', '20', '0.2', '20'],
+  ['claude-sonnet-5-5', '2', '10', '0.1', '10'],
+  ['claude-haiku-5-5', '0.1', '0.5', '0.01', '2.5'],
+  ['claude-fable-5-2', '8', '40', '0.2', '40'],
+  ['gemini-4-carbon', '4', '20', '0.2', '20'],
+  ['gemini-4-neon', '3', '15', '0.15', '15'],
+  ['gemini-4-hydrogen', '1.5', '7.5', '0.075', '7.5'],
+  ['grok-4.7', '2', '6', '0.5', '12'],
+])('%s 快速匹配新模型时填入短长上下文和缓存读取价格', async (modelName, input, output, cached, longOutput) => {
+  server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([
+    { ...internalModel, upstream_name: modelName },
+  ])))
+  const wrapper = await open()
+  await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
+  await wrapper.get('[data-test="auto-match-provider-price"]').trigger('click')
+  expect((wrapper.get('[data-test="internal-input_price_per_million"]').element as HTMLInputElement).value).toBe(input)
+  expect((wrapper.get('[data-test="internal-output_price_per_million"]').element as HTMLInputElement).value).toBe(output)
+  expect((wrapper.get('[data-test="internal-cache_read_price_per_million"]').element as HTMLInputElement).value).toBe(cached)
+  expect((wrapper.get('[data-test="internal-long_context_output_price_per_million"]').element as HTMLInputElement).value).toBe(longOutput)
+  if (modelName === 'claude-haiku-5-5') {
+    expect((wrapper.get('[data-test="short-context-limit"] input').element as HTMLInputElement).value).toBe('100000')
+    expect((wrapper.get('[data-test="internal-long_context_cache_write_30m_price_per_million"]').element as HTMLInputElement).value).toBe('0.625')
+    expect((wrapper.get('[data-test="internal-long_context_cache_write_12h_price_per_million"]').element as HTMLInputElement).value).toBe('1')
+  }
+  if (modelName === 'grok-4.7') {
+    expect((wrapper.get('[data-test="short-context-limit"] input').element as HTMLInputElement).value).toBe('199999')
+  }
+  wrapper.unmount()
+})
+
+it('Claude Batch 模式匹配同步更新 Batch 输入输出和缓存写入报价', async () => {
+  server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([
+    { ...internalModel, upstream_name: 'claude-opus-5-5' },
+  ])))
+  const wrapper = await open()
+  await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
+  await wrapper.get('[data-test="provider-price-variant"]').setValue('batch')
+  await wrapper.get('[data-test="apply-provider-price-preset"]').trigger('click')
+  expect((wrapper.get('[data-test="internal-input_price_per_million"]').element as HTMLInputElement).value).toBe('2')
+  expect((wrapper.get('[data-test="internal-output_price_per_million"]').element as HTMLInputElement).value).toBe('10')
+  expect((wrapper.get('[data-test="internal-cache_write_30m_price_per_million"]').element as HTMLInputElement).value).toBe('2.5')
+  expect((wrapper.get('[data-test="internal-cache_write_12h_price_per_million"]').element as HTMLInputElement).value).toBe('4')
+  const additionalRateValues = wrapper.findAll('.additional-rate-editor input').map(input => (input.element as HTMLInputElement).value)
+  expect(additionalRateValues).toContain('5-minute cache write')
+  expect(additionalRateValues).toContain('2.5')
+  wrapper.unmount()
+})
+
+it('Gemini 4 匹配后可选择 Priority 模式应用官方费率', async () => {
+  server.use(http.get('/admin/providers/11/models', () => HttpResponse.json([
+    { ...internalModel, upstream_name: 'gemini-4-carbon' },
+  ])))
+  const wrapper = await open()
+  await wrapper.get('[data-test="edit-provider-model-71"]').trigger('click')
+  await wrapper.get('[data-test="provider-price-variant"]').setValue('priority')
+  await wrapper.get('[data-test="apply-provider-price-preset"]').trigger('click')
+  expect((wrapper.get('[data-test="internal-input_price_per_million"]').element as HTMLInputElement).value).toBe('7.2')
+  expect((wrapper.get('[data-test="internal-output_price_per_million"]').element as HTMLInputElement).value).toBe('36')
+  expect((wrapper.get('[data-test="internal-long_context_input_price_per_million"]').element as HTMLInputElement).value).toBe('7.2')
   wrapper.unmount()
 })
 

@@ -12,6 +12,7 @@ import type {
   RouteSource,
 } from '@/api/types'
 import StatusTag from '@/components/common/StatusTag.vue'
+import { isDeprecatedModelName } from '@/data/provider-model-price-presets'
 import { formatMoney } from '@/utils/format'
 
 const props = defineProps<{
@@ -212,6 +213,7 @@ async function copyToClipboard(text: string, field: string): Promise<void> {
     <div class="card-header">
       <div class="model-info">
         <h3 class="model-name" :title="model.display_name">{{ model.display_name }}</h3>
+        <ElTag v-if="isDeprecatedModelName(model.canonical_name)" size="small" type="info" effect="plain">过时模型</ElTag>
         <StatusTag
           :data-test="`model-status-${String(model.id)}`"
           :status="model.enabled ? 'enabled' : 'disabled'"

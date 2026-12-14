@@ -31,12 +31,22 @@ export interface ProviderModelPricePreset extends PriceFields {
   variants?: ProviderModelPriceVariant[]
   short_context_max_tokens?: number | null
   additional_rates?: AdditionalModelRate[]
+  /** Older generation hidden only when the manual preset selector opts in. */
+  deprecated?: boolean
+}
+
+export interface ProviderModelPricePresetGroup {
+  provider: string
+  deprecated: boolean
+  label: string
+  presets: ProviderModelPricePreset[]
 }
 
 export interface ProviderModelPriceVariant {
   id: string
   label: string
   prices: PriceFields
+  additional_rates?: AdditionalModelRate[]
 }
 
 function rate(input: string, output: string, cacheRead: string | null = null): PriceFields {
@@ -122,11 +132,11 @@ function openAiPreset(
 }
 
 const openai = 'https://developers.openai.com/api/docs/pricing.md'
-const claude = 'https://docs.anthropic.com/en/docs/about-claude/pricing'
+const claude = 'https://platform.claude.com/docs/en/about-claude/pricing'
 const gemini = 'https://ai.google.dev/gemini-api/docs/pricing'
 const deepseek = 'https://api-docs.deepseek.com/quick_start/pricing/'
 const qwen = 'https://www.alibabacloud.com/help/en/model-studio/model-pricing'
-const xai = 'https://docs.x.ai/docs/models'
+const xai = 'https://docs.x.ai/developers/pricing'
 const openAiPricingNote = '来自 OpenAI 官方定价表；价格单位为 USD / 百万 Token。长上下文指输入超过 272k Token。快速、超快速、Batch、Flex 为独立计价模式。部分型号另有后台任务折扣、区域处理费及 Private Inference 附加费；GPT-6.2 Astra/Sol 超快速表价优惠截至 2027-02-28。以上特殊计费不在预设费率内，请按供应商实际账单调整。'
 
 function additionalRate(label: string, price: string, unit: AdditionalModelRate['unit'], modality: AdditionalModelRate['modality'], mode: AdditionalModelRate['mode'] = 'standard'): AdditionalModelRate {
@@ -140,6 +150,84 @@ function multimodalPreset(name: string, rates: AdditionalModelRate[], input: str
     values[`${prefix}output_price_per_million`] = output
   }
   return { ...preset(`openai-${name}`, 'OpenAI', name, [name], values, openai, '按报价列示的模态和单位计价；不同单位分别对比。'), additional_rates: rates }
+}
+
+type ClaudeRate = { input: string; output: string; cached: string; write5m: string; write1h: string }
+
+function claudeVariant(
+  id: string,
+  label: string,
+  short: ClaudeRate,
+  long: ClaudeRate = short,
+): ProviderModelPriceVariant {
+  const prices = rate(short.input, short.output, short.cached)
+  prices.cache_write_price_per_million = short.write5m
+  prices.cache_write_30m_price_per_million = short.write5m
+  prices.cache_write_12h_price_per_million = short.write1h
+  for (const key of ['input', 'output', 'cache_read'] as const) {
+    const field = `${key}_price_per_million` as const
+    prices[`long_context_${field}`] = long[ key === 'cache_read' ? 'cached' : key ]
+  }
+  prices.long_context_cache_write_price_per_million = long.write5m
+  prices.long_context_cache_write_30m_price_per_million = long.write5m
+  prices.long_context_cache_write_12h_price_per_million = long.write1h
+  const additional_rates = [
+    additionalRate('5-minute cache write', short.write5m, 'million_tokens', 'text'),
+    additionalRate('1-hour cache write', short.write1h, 'million_tokens', 'text'),
+  ]
+  if (long !== short) {
+    additional_rates.push(
+      additionalRate('Long prompt · 5-minute cache write', long.write5m, 'million_tokens', 'text'),
+      additionalRate('Long prompt · 1-hour cache write', long.write1h, 'million_tokens', 'text'),
+    )
+  }
+  return { id, label, prices, additional_rates }
+}
+
+function claudePreset(
+  id: string,
+  model: string,
+  aliases: string[],
+  variants: ProviderModelPriceVariant[],
+  note: string,
+  shortContextMaxTokens?: number,
+): ProviderModelPricePreset {
+  const standard = variants.find(variant => variant.id === 'standard') ?? variants[0]
+  if (!standard) throw new Error(`Claude preset ${id} has no pricing variants`)
+  return {
+    ...preset(id, 'Anthropic Claude', model, aliases, standard.prices, claude, note, variants),
+    ...(standard.additional_rates ? { additional_rates: standard.additional_rates } : {}),
+    ...(shortContextMaxTokens == null ? {} : { short_context_max_tokens: shortContextMaxTokens }),
+  }
+}
+
+function gemini4Preset(
+  id: string,
+  model: string,
+  aliases: string[],
+  standard: OpenAIPrice,
+  batch: OpenAIPrice,
+  priority: OpenAIPrice,
+): ProviderModelPricePreset {
+  const mode = (modeId: string, label: string, values: OpenAIPrice): ProviderModelPriceVariant => {
+    const prices = openAiRates(values)
+    for (const key of ['input', 'output', 'cache_read'] as const) {
+      const field = `${key}_price_per_million` as const
+      prices[`long_context_${field}`] = values[key === 'cache_read' ? 2 : key === 'output' ? 1 : 0] ?? null
+    }
+    return { id: modeId, label, prices }
+  }
+  const variants = [
+    mode('standard', '标准', standard),
+    mode('batch', 'Batch', batch),
+    mode('flex', 'Flex', batch),
+    mode('priority', 'Priority', priority),
+  ]
+  const standardPrices = variants[0]?.prices ?? openAiRates(standard)
+  return preset(id, 'Google Gemini', model, aliases, standardPrices, gemini,
+    'Google Gemini API 官方价格，USD / 百万 Token。1M 上下文范围内价格一致；缓存写入另计。', [
+      ...variants,
+    ])
 }
 
 /** OpenAI official token rates, USD per million; source checked against caller-provided pricing data. */
@@ -561,11 +649,55 @@ export const PROVIDER_MODEL_PRICE_PRESETS: ProviderModelPricePreset[] = [
     openAiVariant('fast', '快速', ['0.25', '1', '0.125']),
     openAiVariant('batch', 'Batch', ['0.075', '0.3']),
   ], openAiPricingNote),
-  preset('claude-opus-4-7', 'Anthropic Claude', 'Claude Opus 4.7', ['claude-opus-4-7', 'claude-opus-4-7-2026'], rate('5', '25', '0.5'), claude),
+  claudePreset('claude-fable-5-2', 'Claude Fable 5.2', ['claude-fable-5-2'], [
+    claudeVariant('standard', '标准', { input: '8', output: '40', cached: '0.2', write5m: '10', write1h: '16' }),
+    claudeVariant('fast', '快速', { input: '16', output: '80', cached: '0.4', write5m: '20', write1h: '32' }),
+    claudeVariant('batch', 'Batch', { input: '4', output: '20', cached: '0.1', write5m: '5', write1h: '8' }),
+  ], 'Claude API 官方价格，USD / 百万 Token。上下文窗口 1M，缓存写入分别为 5 分钟和 1 小时；快速模式及 Batch 价格单独列出。'),
+  claudePreset('claude-fable-5-1', 'Claude Fable 5.1', ['claude-fable-5-1'], [
+    claudeVariant('standard', '标准', { input: '10', output: '50', cached: '0.25', write5m: '12.5', write1h: '20' }),
+    claudeVariant('batch', 'Batch', { input: '5', output: '25', cached: '0.125', write5m: '6.25', write1h: '10' }),
+  ], 'Claude API 官方价格，USD / 百万 Token。缓存命中为基础输入价的 2.5%；上下文窗口 1M。'),
+  claudePreset('claude-opus-5-5', 'Claude Opus 5.5', ['claude-opus-5-5'], [
+    claudeVariant('standard', '标准', { input: '4', output: '20', cached: '0.2', write5m: '5', write1h: '8' }),
+    claudeVariant('fast', '快速', { input: '8', output: '40', cached: '0.4', write5m: '10', write1h: '16' }),
+    claudeVariant('batch', 'Batch', { input: '2', output: '10', cached: '0.1', write5m: '2.5', write1h: '4' }),
+  ], 'Claude API 官方价格，USD / 百万 Token。上下文窗口 1M，缓存写入分别为 5 分钟和 1 小时；快速模式及 Batch 价格单独列出。'),
+  claudePreset('claude-opus-5', 'Claude Opus 5', ['claude-opus-5'], [
+    claudeVariant('standard', '标准', { input: '5', output: '25', cached: '0.5', write5m: '6.25', write1h: '10' }),
+    claudeVariant('batch', 'Batch', { input: '2.5', output: '12.5', cached: '0.25', write5m: '3.125', write1h: '5' }),
+  ], 'Claude API 官方价格，USD / 百万 Token。上下文窗口 1M。'),
+  claudePreset('claude-opus-4-8', 'Claude Opus 4.8', ['claude-opus-4-8'], [
+    claudeVariant('standard', '标准', { input: '5', output: '25', cached: '0.5', write5m: '6.25', write1h: '10' }),
+    claudeVariant('batch', 'Batch', { input: '2.5', output: '12.5', cached: '0.25', write5m: '3.125', write1h: '5' }),
+  ], 'Claude API 官方价格，USD / 百万 Token。上下文窗口 1M。'),
+  claudePreset('claude-opus-4-7', 'Claude Opus 4.7', ['claude-opus-4-7', 'claude-opus-4-7-2026'], [
+    claudeVariant('standard', '标准', { input: '5', output: '25', cached: '0.5', write5m: '6.25', write1h: '10' }),
+    claudeVariant('batch', 'Batch', { input: '2.5', output: '12.5', cached: '0.25', write5m: '3.125', write1h: '5' }),
+  ], 'Claude API 官方价格，USD / 百万 Token。上下文窗口 1M。'),
+  claudePreset('claude-sonnet-5-5', 'Claude Sonnet 5.5', ['claude-sonnet-5-5'], [
+    claudeVariant('standard', '标准', { input: '2', output: '10', cached: '0.1', write5m: '2.5', write1h: '4' }),
+    claudeVariant('batch', 'Batch', { input: '1', output: '5', cached: '0.05', write5m: '1.25', write1h: '2' }),
+  ], 'Claude API 官方价格，USD / 百万 Token。上下文窗口 1M，缓存写入分别为 5 分钟和 1 小时。'),
+  claudePreset('claude-sonnet-5', 'Claude Sonnet 5', ['claude-sonnet-5'], [
+    claudeVariant('standard', '标准', { input: '2', output: '10', cached: '0.2', write5m: '2.5', write1h: '4' }),
+    claudeVariant('batch', 'Batch', { input: '1', output: '5', cached: '0.1', write5m: '1.25', write1h: '2' }),
+  ], 'Claude API 官方价格，USD / 百万 Token。上下文窗口 1M。'),
   preset('claude-sonnet-4-6', 'Anthropic Claude', 'Claude Sonnet 4.6', ['claude-sonnet-4-6', 'claude-sonnet-4-6-2026'], rate('3', '15', '0.3'), claude),
   preset('claude-sonnet-4-5', 'Anthropic Claude', 'Claude Sonnet 4.5', ['claude-sonnet-4-5'], rate('3', '15', '0.3'), claude),
+  claudePreset('claude-haiku-5-5', 'Claude Haiku 5.5', ['claude-haiku-5-5'], [
+    claudeVariant('standard', '标准',
+      { input: '0.1', output: '0.5', cached: '0.01', write5m: '0.125', write1h: '0.2' },
+      { input: '0.5', output: '2.5', cached: '0.05', write5m: '0.625', write1h: '1' }),
+    claudeVariant('batch', 'Batch',
+      { input: '0.05', output: '0.25', cached: '0.005', write5m: '0.0625', write1h: '0.1' },
+      { input: '0.25', output: '1.25', cached: '0.025', write5m: '0.3125', write1h: '0.5' }),
+  ], 'Claude API 官方价格，USD / 百万 Token。提示词 ≤100k 时使用短上下文价，超过 100k 时整次请求使用长上下文价；缓存写入分别为 5 分钟和 1 小时。', 100000),
   preset('claude-haiku-4-5', 'Anthropic Claude', 'Claude Haiku 4.5', ['claude-haiku-4-5'], rate('1', '5', '0.1'), claude),
-  preset('gemini-3-8-flash', 'Google Gemini', 'Gemini 3.8 Flash', ['gemini-3.8-flash'], rate('1.5', '7.5', '0.15'), gemini, '按 2027-01-01 起标准价；2026-12-31 前官方有促销价。'),
+  gemini4Preset('gemini-4-carbon', 'Gemini 4 Carbon', ['gemini-4-carbon'], ['4', '20', '0.2'], ['2', '10', '0.1'], ['7.2', '36', '0.36']),
+  gemini4Preset('gemini-4-neon', 'Gemini 4 Neon', ['gemini-4-neon'], ['3', '15', '0.15'], ['1.5', '7.5', '0.075'], ['5.4', '27', '0.27']),
+  gemini4Preset('gemini-4-hydrogen', 'Gemini 4 Hydrogen', ['gemini-4-hydrogen'], ['1.5', '7.5', '0.075'], ['0.75', '3.75', '0.0375'], ['2.7', '13.5', '0.135']),
+  preset('gemini-3-8-flash', 'Google Gemini', 'Gemini 3.8 Flash', ['gemini-3.8-flash'], rate('0.75', '3.75', '0.075'), gemini, 'Google 官方促销价适用于 2026-12-31 前；2027-01-01 起标准价为 $1.50 / $7.50 / $0.15（输入 / 输出 / 缓存读取），USD / 百万 Token。'),
   { ...preset('gemini-3-1-pro', 'Google Gemini', 'Gemini 3.1 Pro Preview', ['gemini-3.1-pro-preview', 'gemini-3.1-pro-preview-customtools'], {
     ...rate('2', '12', '0.2'), long_context_input_price_per_million: '4', long_context_output_price_per_million: '18', long_context_cache_read_price_per_million: '0.4',
   }, gemini, '标准价：输入 ≤ 200k Token 为短上下文，超过后使用长上下文价格；缓存存储费另计。'), short_context_max_tokens: 200000 },
@@ -574,8 +706,77 @@ export const PROVIDER_MODEL_PRICE_PRESETS: ProviderModelPricePreset[] = [
   preset('qwen-4-max', 'Alibaba Qwen', 'Qwen4-Max', ['qwen4-max'], rate('1.5', '4.5'), qwen, '国际站美元标准价；批处理有单独折扣。'),
   preset('qwen-3-8-max', 'Alibaba Qwen', 'Qwen3.8-Max', ['qwen3.8-max', 'qwen3.8-max-0902'], rate('2', '6'), qwen, '国际站美元标准价；批处理有单独折扣。'),
   preset('qwen-3-7-max', 'Alibaba Qwen', 'Qwen3.7-Max', ['qwen3.7-max', 'qwen3.7-max-2026-05-20', 'qwen3.7-max-2026-06-08'], rate('2.5', '7.5'), qwen),
+  { ...preset('xai-grok-4-7', 'xAI Grok', 'Grok 4.7', ['grok-4.7', 'grok-4.7-latest'], {
+    ...rate('2', '6', '0.5'),
+    long_context_input_price_per_million: '4',
+    long_context_output_price_per_million: '12',
+    long_context_cache_read_price_per_million: '1',
+  }, 'https://docs.x.ai/developers/pricing', 'xAI 官方价格，USD / 百万 Token。提示词达到 200k Token 后整次请求使用长上下文价；上下文窗口 500k。'), short_context_max_tokens: 199999 },
   preset('xai-grok-4', 'xAI Grok', 'Grok 4', ['grok-4'], rate('2', '6'), xai),
 ]
+
+const DEPRECATED_PRICE_PRESET_IDS = new Set([
+  'openai-gpt-5.6-cyber', 'openai-gpt-5.5-cyber-preview',
+  'openai-gpt-5.3-codex', 'openai-gpt-5-6-sol', 'openai-gpt-5-6-terra',
+  'openai-gpt-5-6-luna', 'openai-gpt-5-5', 'openai-gpt-5-5-pro',
+  'openai-gpt-5-4', 'openai-gpt-5-4-pro', 'openai-gpt-5-4-mini',
+  'openai-gpt-5-4-nano', 'openai-gpt-5-2', 'openai-gpt-5-2-pro',
+  'openai-gpt-5-1', 'openai-gpt-4-1', 'openai-gpt-4-1-mini',
+  'openai-gpt-4o', 'openai-gpt-4o-mini', 'openai-gpt-image-2-5-sunburst',
+  'openai-gpt-image-2-5-flare', 'openai-gpt-live-1', 'openai-gpt-realtime-2',
+  'openai-gpt-realtime-1-5', 'openai-gpt-realtime-mini', 'openai-gpt-realtime',
+  'openai-gpt-4o-transcribe', 'openai-gpt-4o-mini-transcribe',
+  'openai-gpt-4o-transcribe-diarize', 'openai-gpt-audio-mini', 'openai-gpt-audio',
+  'openai-gpt-4o-mini-tts', 'openai-gpt-transcribe', 'openai-whisper-1',
+  'openai-gpt-realtime-translate', 'openai-gpt-live-transcribe',
+  'openai-gpt-realtime-whisper', 'openai-tts-1', 'openai-tts-1-hd',
+  'claude-fable-5-1', 'claude-opus-5', 'claude-opus-4-8', 'claude-opus-4-7',
+  'claude-sonnet-5', 'claude-sonnet-4-6', 'claude-sonnet-4-5', 'claude-haiku-4-5',
+  'gemini-3-8-flash', 'gemini-3-1-pro', 'gemini-3-5-flash-lite', 'gemini-3-flash',
+  'qwen-3-8-max', 'qwen-3-7-max', 'xai-grok-4',
+])
+
+for (const item of PROVIDER_MODEL_PRICE_PRESETS) {
+  item.deprecated = DEPRECATED_PRICE_PRESET_IDS.has(item.id)
+}
+
+export function groupProviderModelPricePresets(
+  hideDeprecated = false,
+  selectedPresetId = '',
+): ProviderModelPricePresetGroup[] {
+  const groups = new Map<string, ProviderModelPricePresetGroup>()
+  for (const item of PROVIDER_MODEL_PRICE_PRESETS) {
+    const deprecated = item.deprecated === true
+    if (hideDeprecated && deprecated && item.id !== selectedPresetId) continue
+    const key = `${item.provider}:${deprecated ? 'deprecated' : 'current'}`
+    let group = groups.get(key)
+    if (!group) {
+      group = {
+        provider: item.provider,
+        deprecated,
+        label: `${item.provider} · ${deprecated ? '过时模型' : '当前模型'}`,
+        presets: [],
+      }
+      groups.set(key, group)
+    }
+    group.presets.push(item)
+  }
+  return [...groups.values()]
+}
+
+const DEPRECATED_MODEL_NAME_PREFIXES = [
+  'gpt-4o', 'gpt-4.1', 'gpt-5.1', 'gpt-5.2', 'gpt-5.3', 'gpt-5.4', 'gpt-5.5', 'gpt-5.6',
+  'gpt-image-2', 'gpt-realtime', 'gpt-audio', 'gpt-live', 'gpt-4o-transcribe',
+  'claude-opus-4-', 'claude-sonnet-4-', 'claude-haiku-4-', 'claude-fable-5-1',
+  'claude-opus-5', 'claude-sonnet-5', 'gemini-3-', 'gemini-3.', 'qwen3.', 'grok-4',
+]
+
+export function isDeprecatedModelName(name: string): boolean {
+  const normalized = name.trim().toLowerCase()
+  const preset = findProviderModelPricePreset(normalized)
+  if (preset) return preset.deprecated === true
+  return DEPRECATED_MODEL_NAME_PREFIXES.some(prefix => normalized.startsWith(prefix))
+}
 
 export function findProviderModelPricePreset(value: string): ProviderModelPricePreset | undefined {
   const modelName = value.toLowerCase().replace(/[^a-z0-9]+/g, '-')
@@ -589,7 +790,7 @@ export function findProviderModelPricePreset(value: string): ProviderModelPriceP
     .sort((left, right) => right.alias.length - left.alias.length)[0]?.item
 }
 
-export const PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT = '2026-12-13'
+export const PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT = '2026-12-14'
 
 const astraAudioPreset = PROVIDER_MODEL_PRICE_PRESETS.find(item => item.id === 'openai-gpt-6-3-astra')
 if (astraAudioPreset) astraAudioPreset.additional_rates = [additionalRate('音频理解输入', '8', 'million_tokens', 'audio'), additionalRate('音频理解缓存输入', '0.4', 'million_tokens', 'audio')]

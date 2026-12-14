@@ -32,6 +32,7 @@ import type {
   ModelType,
   ModelUpdate,
 } from '@/api/types'
+import PricePresetSelect from '@/components/models/PricePresetSelect.vue'
 import {
   findProviderModelPricePreset,
   PROVIDER_MODEL_PRICE_PRESETS,
@@ -740,12 +741,7 @@ function submitForm(): void {
             <p v-if="selectedPricePreset?.note">{{ selectedPricePreset.note }}</p>
           </div>
           <div class="price-preset-controls">
-            <select v-model="selectedPricePresetId" data-test="model-price-preset">
-              <option value="">选择价格预设…</option>
-              <optgroup v-for="brand in [...new Set(PROVIDER_MODEL_PRICE_PRESETS.map(item => item.provider))]" :key="brand" :label="brand">
-                <option v-for="item in PROVIDER_MODEL_PRICE_PRESETS.filter(value => value.provider === brand)" :key="item.id" :value="item.id">{{ item.model }}</option>
-              </optgroup>
-            </select>
+            <PricePresetSelect v-model="selectedPricePresetId" data-test="model-price-preset" />
             <select v-if="selectedPriceVariants.length" v-model="selectedPriceVariantId" data-test="model-price-variant" aria-label="计价模式">
               <option v-for="variant in selectedPriceVariants" :key="variant.id" :value="variant.id">{{ variant.label }}</option>
             </select>

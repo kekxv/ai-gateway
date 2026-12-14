@@ -104,6 +104,26 @@ def test_claude_response_preserves_mutually_exclusive_cache_usage(load_fixture) 
     assert ClaudeAdapter().encode_response(response)["usage"] == payload["usage"]
 
 
+def test_claude_cache_creation_usage_keeps_five_minute_and_one_hour_lifetimes(load_fixture) -> None:
+    payload = load_fixture("claude", "response.json")
+    payload["usage"] = {
+        "input_tokens": 6,
+        "output_tokens": 7,
+        "cache_read_input_tokens": 10,
+        "cache_creation_input_tokens": 9,
+        "cache_creation": {
+            "ephemeral_5m_input_tokens": 4,
+            "ephemeral_1h_input_tokens": 5,
+        },
+    }
+
+    response = ClaudeAdapter().decode_response(payload)
+
+    assert response.usage == CanonicalUsage(
+        6, 7, 10, 9, cache_write_tokens_30m=4, cache_write_tokens_12h=5
+    )
+
+
 def test_impossible_tool_result_conversion_is_422_and_names_field() -> None:
     request = CanonicalRequest(
         model="model",
