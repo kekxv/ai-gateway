@@ -9,6 +9,7 @@ import type {
   ApiKeyResponse,
   CurrentUser,
   ModelResponse,
+  ModelRouteResponse,
   ProviderResponse,
   RequestLogDetail,
   RequestLogSummary,
@@ -154,12 +155,51 @@ const models: ModelResponse[] = [
     created_at: '2026-07-22T00:00:00Z',
     updated_at: '2026-07-22T00:00:00Z',
   },
+  {
+    id: 22,
+    canonical_name: 'other-model',
+    display_name: 'Other Model',
+    input_price_per_million: '1.00000000',
+    output_price_per_million: '2.00000000',
+    cache_read_price_per_million: '0.00000000',
+    cache_write_price_per_million: '0.00000000',
+    price_multiplier: 1,
+    enabled: true,
+    routing_strategy: 'weighted_random',
+    created_at: '2026-07-22T00:00:00Z',
+    updated_at: '2026-07-22T00:00:00Z',
+  },
+]
+
+const modelRoutes: ModelRouteResponse[] = [
+  { id: 201, model_id: 21, provider_id: 11, upstream_model: 'audit-upstream', weight: 100,
+    enabled: true, source: 'manual', runtime_state: 'closed', consecutive_failures: 0,
+    disabled_until: null, last_error_code: null, last_error_at: null },
+  { id: 203, model_id: 21, provider_id: 11, provider_model_id: 71, upstream_model: 'audit-upstream-secondary', weight: 100,
+    enabled: true, source: 'manual', runtime_state: 'closed', consecutive_failures: 0,
+    disabled_until: null, last_error_code: null, last_error_at: null },
+  { id: 202, model_id: 22, provider_id: 12, upstream_model: 'other-upstream', weight: 100,
+    enabled: true, source: 'manual', runtime_state: 'closed', consecutive_failures: 0,
+    disabled_until: null, last_error_code: null, last_error_at: null },
 ]
 
 const providers: ProviderResponse[] = [
   {
     id: 11,
     name: 'audit-provider',
+    has_credential: true,
+    proxy: { mode: 'inherit', url: null, auth_type: null, has_auth: false },
+    enabled: true,
+    auto_load_models: false,
+    model_sync_interval_seconds: 3600,
+    last_model_sync_at: null,
+    protocols: [],
+    cost_multiplier: 1,
+    public_multiplier: 1,
+  },
+  {
+    id: 12,
+    name: 'other-provider',
     has_credential: true,
     proxy: { mode: 'inherit', url: null, auth_type: null, has_auth: false },
     enabled: true,
@@ -232,6 +272,7 @@ function useAdminCatalogs(): void {
     http.get('/admin/api-keys', () => HttpResponse.json(apiKeys)),
     http.get('/admin/models', () => HttpResponse.json(models)),
     http.get('/admin/providers', () => HttpResponse.json(providers)),
+    http.get('/admin/model-routes', () => HttpResponse.json(modelRoutes)),
   )
 }
 
@@ -422,6 +463,43 @@ describe('请求日志搜索与详情检查', () => {
     expect(requests.at(-1)?.searchParams.has('model_id')).toBe(false)
     expect(requests.at(-1)?.searchParams.has('requested_model')).toBe(false)
     expect(requests.at(-1)?.searchParams.has('resolved_model')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('供应商筛选后只显示该供应商关联的模型，并清除不匹配的模型筛选', async () => {
+    const requests: URL[] = []
+    server.use(
+      http.get('/admin/request-logs', ({ request }) => {
+        requests.push(new URL(request.url))
+        return HttpResponse.json({ items: [firstLog], next_cursor: null })
+      }),
+    )
+    const wrapper = mountRequestLogs()
+    await flushPromises()
+
+    const modelFilter = wrapper.get('[data-test="log-model-id"]')
+    expect(modelFilter.text()).toContain('Audit Model')
+    expect(modelFilter.text()).toContain('Other Model')
+    await wrapper.get('[data-test="log-provider-id"]').setValue('11')
+    await flushPromises()
+    expect(modelFilter.text()).toContain('Audit Model')
+    expect(modelFilter.text()).not.toContain('Other Model')
+    expect(modelFilter.findAll('option[value="21"]')).toHaveLength(1)
+    await modelFilter.setValue('21')
+    await wrapper.get('[data-test="log-provider-id"]').setValue('12')
+    await flushPromises()
+
+    expect((modelFilter.element as HTMLSelectElement).value).toBe('')
+    expect(modelFilter.text()).toContain('该供应商全部模型')
+    expect(modelFilter.text()).toContain('Other Model')
+    expect(modelFilter.text()).not.toContain('Audit Model')
+    expect(requests.at(-1)?.searchParams.get('provider_id')).toBe('12')
+    expect(requests.at(-1)?.searchParams.has('model_id')).toBe(false)
+
+    await wrapper.get('[data-test="log-provider-id"]').setValue('')
+    await flushPromises()
+    expect(modelFilter.text()).toContain('Audit Model')
+    expect(modelFilter.text()).toContain('Other Model')
     wrapper.unmount()
   })
 

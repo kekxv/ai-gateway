@@ -64,6 +64,11 @@ async function mockLogs(page: Page): Promise<URL[]> {
     if (url.pathname === '/admin/users') return json([{ id: 1, email: 'admin@example.test' }])
     if (url.pathname === '/admin/api-keys') return json([{ id: 31, user_id: 1, name: '开发工作站' }])
     if (url.pathname === '/admin/models') return json([{ id: 21, display_name: 'GPT 6.1 Sol' }])
+    if (url.pathname === '/admin/model-routes') return json([{
+      id: 201, model_id: 21, provider_id: 11, upstream_model: 'gpt-6.1-sol', weight: 100,
+      enabled: true, source: 'manual', runtime_state: 'closed', consecutive_failures: 0,
+      disabled_until: null, last_error_code: null, last_error_at: null,
+    }])
     if (url.pathname === '/admin/providers') return json([{ id: 11, name: 'OpenAI 主线路' }])
     return route.continue()
   })

@@ -511,7 +511,20 @@ async def test_route_associates_provider_and_rejects_provider_without_protocols(
         json={
             "model_id": model["id"],
             "provider_id": first["id"],
-            "upstream_model": "provider-native-model-duplicate",
+            "upstream_model": "provider-native-model",
+            "weight": 100,
+        },
+    )
+    second_provider_model = await admin_client.post(
+        f"/admin/providers/{first['id']}/models",
+        json={"upstream_name": "provider-native-model-secondary"},
+    )
+    assert second_provider_model.status_code == 201, second_provider_model.text
+    second_route = await admin_client.post(
+        "/admin/model-routes",
+        json={
+            "model_id": model["id"],
+            "provider_model_id": second_provider_model.json()["id"],
             "weight": 100,
         },
     )
@@ -526,6 +539,9 @@ async def test_route_associates_provider_and_rejects_provider_without_protocols(
     )
 
     assert created.status_code == 201, created.text
+    assert second_route.status_code == 201, second_route.text
+    assert second_route.json()["provider_id"] == first["id"]
+    assert second_route.json()["provider_model_id"] == second_provider_model.json()["id"]
     assert "provider_protocol_id" not in created.json()
     assert duplicate.status_code == 409
     assert duplicate.json()["detail"]["code"] == "model_route_conflict"

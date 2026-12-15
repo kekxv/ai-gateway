@@ -351,11 +351,12 @@ async def _validate_import_bundle(session: AsyncSession, bundle: CatalogBundle) 
         except (BalanceConfigError, ValueError):
             _raise_catalog_import_validation("Provider balance query configuration is incomplete")
     for model in bundle.models:
-        route_keys: set[str] = set()
+        route_keys: set[tuple[str, str]] = set()
         for route in model.routes:
-            if route.provider in route_keys:
+            route_key = (route.provider, route.upstream_model)
+            if route_key in route_keys:
                 _raise_catalog_import_conflict()
-            route_keys.add(route.provider)
+            route_keys.add(route_key)
             if route.provider not in providers_with_protocols:
                 _raise_catalog_import_validation(
                     "Each imported route must reference a provider with a protocol"
@@ -541,6 +542,11 @@ async def _merge_catalog_bundle(
     routes_updated = 0
     for model_payload in bundle.models:
         model = models[model_payload.canonical_name]
+        incoming_routes_per_provider: dict[str, int] = {}
+        for route_payload in model_payload.routes:
+            incoming_routes_per_provider[route_payload.provider] = (
+                incoming_routes_per_provider.get(route_payload.provider, 0) + 1
+            )
         for route_payload in model_payload.routes:
             provider = providers[route_payload.provider]
             provider_model = await ensure_provider_model(
@@ -551,9 +557,20 @@ async def _merge_catalog_bundle(
             route = await session.scalar(
                 select(ModelRoute).where(
                     ModelRoute.model_id == model.id,
-                    ModelRoute.provider_id == provider.id,
+                    ModelRoute.provider_model_id == provider_model.id,
                 )
             )
+            if route is None and incoming_routes_per_provider[route_payload.provider] == 1:
+                existing_provider_routes = list(
+                    await session.scalars(
+                        select(ModelRoute).where(
+                            ModelRoute.model_id == model.id,
+                            ModelRoute.provider_id == provider.id,
+                        )
+                    )
+                )
+                if len(existing_provider_routes) == 1:
+                    route = existing_provider_routes[0]
             if route is None:
                 route = ModelRoute(
                     model_id=model.id,
@@ -785,7 +802,7 @@ def _catalog_model(model: Model) -> CatalogModel:
             )
             for route in sorted(
                 model.routes,
-                key=lambda item: item.provider.name,
+                key=lambda item: (item.provider.name, item.upstream_model),
             )
         ],
         price_tiers=[

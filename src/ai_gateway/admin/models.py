@@ -670,7 +670,7 @@ def _raise_route_conflict() -> NoReturn:
     raise_auth_error(
         status.HTTP_409_CONFLICT,
         "model_route_conflict",
-        "A route already exists for this model and provider",
+        "A route already exists for this model and provider model",
     )
 
 

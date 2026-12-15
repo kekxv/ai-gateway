@@ -26,11 +26,12 @@ import {
   type RequestLogQuery,
 } from '@/api/requestLogs'
 import { listApiKeys, listOwnApiKeys } from '@/api/apiKeys'
-import { listAvailableModels, listModels } from '@/api/models'
+import { listAvailableModels, listModelRoutes, listModels } from '@/api/models'
 import { listProviders } from '@/api/providers'
 import type {
   ApiKeyResponse,
   ModelResponse,
+  ModelRouteResponse,
   Protocol,
   ProviderResponse,
   RequestLogSummary,
@@ -88,8 +89,19 @@ const selectedRequestId = ref<string | null>(null)
 const users = ref<UserResponse[]>([])
 const apiKeys = ref<ApiKeyResponse[]>([])
 const models = ref<ModelResponse[]>([])
+const modelRoutes = ref<ModelRouteResponse[]>([])
 const providers = ref<ProviderResponse[]>([])
 const filterOptionsLoading = ref(true)
+const filteredModels = computed(() => {
+  const providerId = optionalInteger(filters.providerId)
+  if (!auth.isAdmin || providerId === undefined) return models.value
+  const providerModelIds = new Set(
+    modelRoutes.value
+      .filter((route) => route.provider_id === providerId)
+      .map((route) => route.model_id),
+  )
+  return models.value.filter((model) => providerModelIds.has(model.id))
+})
 
 const userCostTotal = computed(() => sumDecimals(...logs.value.map((log) => log.cost)))
 const internalCostTotal = computed(() => {
@@ -250,17 +262,19 @@ async function loadFilterOptions(): Promise<void> {
   filterOptionsLoading.value = true
   try {
     if (auth.isAdmin) {
-      const [loadedUsers, loadedApiKeys, loadedModels, loadedProviders] = await Promise.all([
+      const [loadedUsers, loadedApiKeys, loadedModels, loadedProviders, loadedModelRoutes] = await Promise.all([
         listUsers(controller.signal),
         listApiKeys(undefined, controller.signal),
         listModels(controller.signal),
         listProviders(controller.signal),
+        listModelRoutes({}, controller.signal),
       ])
       if (!mounted || controller.signal.aborted || filterOptionsController !== controller) return
       users.value = loadedUsers
       apiKeys.value = loadedApiKeys
       models.value = loadedModels
       providers.value = loadedProviders
+      modelRoutes.value = loadedModelRoutes
     } else {
       const [loadedApiKeys, loadedModels] = await Promise.all([
         listOwnApiKeys(controller.signal),
@@ -283,6 +297,17 @@ function applyFilters(): void {
   currentCursor.value = null
   nextCursor.value = null
   void load()
+}
+
+function changeProvider(): void {
+  const selectedModelId = optionalInteger(filters.modelId)
+  if (
+    selectedModelId !== undefined &&
+    !filteredModels.value.some((model) => model.id === selectedModelId)
+  ) {
+    filters.modelId = ''
+  }
+  applyFilters()
 }
 
 function clearFilters(): void {
@@ -380,7 +405,7 @@ onBeforeUnmount(() => {
       <div class="filter-grid filter-grid--primary">
         <label v-if="auth.isAdmin">
           <span>供应商</span>
-          <select v-model="filters.providerId" data-test="log-provider-id" :disabled="filterOptionsLoading" @change="applyFilters">
+          <select v-model="filters.providerId" data-test="log-provider-id" :disabled="filterOptionsLoading" @change="changeProvider">
             <option value="">全部供应商</option>
             <option v-for="provider in providers" :key="provider.id" :value="provider.id">{{ provider.name }}</option>
           </select>
@@ -388,8 +413,8 @@ onBeforeUnmount(() => {
         <label>
           <span>模型</span>
           <select v-model="filters.modelId" data-test="log-model-id" :disabled="filterOptionsLoading" @change="applyFilters">
-            <option value="">全部模型</option>
-            <option v-for="model in models" :key="model.id" :value="model.id">{{ model.display_name }}</option>
+            <option value="">{{ filters.providerId !== '' && filteredModels.length === 0 ? '该供应商暂无关联模型' : filters.providerId !== '' ? '该供应商全部模型' : '全部模型' }}</option>
+            <option v-for="model in filteredModels" :key="model.id" :value="model.id">{{ model.display_name }}</option>
           </select>
         </label>
         <label v-if="auth.isAdmin">

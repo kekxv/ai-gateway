@@ -480,6 +480,48 @@ async def test_admin_import_creates_catalog_resources_and_redacted_secrets_use_e
     assert route.last_error_at is None
 
 
+async def test_catalog_import_export_preserves_multiple_provider_models_for_one_model(
+    admin_client: AsyncClient,
+    session: AsyncSession,
+) -> None:
+    bundle = _import_bundle()
+    bundle["models"][0]["routes"].append(
+        {
+            "provider": "import-provider",
+            "upstream_model": "imported-upstream-model-alternate",
+            "weight": 200,
+            "enabled": True,
+        }
+    )
+
+    imported = await admin_client.post("/admin/configuration/import", json=bundle)
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["routes_created"] == 2
+
+    exported = await admin_client.get("/admin/configuration/export")
+    assert exported.status_code == 200, exported.text
+    exported_model = next(
+        item for item in exported.json()["models"] if item["canonical_name"] == "import-model"
+    )
+    assert {route["upstream_model"] for route in exported_model["routes"]} == {
+        "imported-upstream-model",
+        "imported-upstream-model-alternate",
+    }
+
+    merged = await admin_client.post("/admin/configuration/import", json=exported.json())
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["routes_created"] == 0
+    assert merged.json()["routes_updated"] == 2
+    imported_model = await session.scalar(
+        select(Model).where(Model.canonical_name == "import-model")
+    )
+    assert imported_model is not None
+    routes = await session.scalars(
+        select(ModelRoute).where(ModelRoute.model_id == imported_model.id)
+    )
+    assert len(list(routes)) == 2
+
+
 async def test_admin_import_merges_without_duplicates_and_preserves_redacted_existing_secrets(
     admin_client: AsyncClient,
     admin_settings,

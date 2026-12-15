@@ -443,8 +443,8 @@ class ModelRoute(Base):
     __table_args__ = (
         UniqueConstraint(
             "model_id",
-            "provider_id",
-            name="uq_model_routes_model_provider",
+            "provider_model_id",
+            name="uq_model_routes_model_provider_model",
         ),
         Index(
             "ix_model_routes_model_enabled_runtime_state",
