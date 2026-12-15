@@ -444,8 +444,7 @@ describe('请求日志搜索与详情检查', () => {
     expect(row.text()).toContain('Audit Key')
     expect(row.text()).not.toContain('sk-gw-audit-…')
     expect(row.text()).toContain('audit-model')
-    expect(row.text()).toContain('调用：fast-chat')
-    expect(row.text()).toContain('实际：gpt-4.1-mini')
+    expect(row.text()).toContain('别名解析：fast-chat → gpt-4.1-mini')
     expect(row.text()).toContain('audit-provider')
     expect(row.text()).toContain('provider-audit-model')
     expect(row.text()).toContain('Claude → OpenAI')
@@ -499,12 +498,12 @@ describe('请求日志搜索与详情检查', () => {
     wrapper.unmount()
   })
 
-  it('将模型解析和上游路由信息合并为紧凑的元数据行', async () => {
+  it('只在存在别名时展示模型解析，并将上游路由信息合并为紧凑元数据行', async () => {
     const wrapper = await mountLogs()
     const row = wrapper.get(`[data-test="request-log-${firstLog.id}"]`)
 
     expect(row.get('[data-test="log-model-selectors"]').text()).toContain(
-      '调用：fast-chat实际：gpt-4.1-mini',
+      '别名解析：fast-chat → gpt-4.1-mini',
     )
     expect(row.get('[data-test="log-provider-route"]').text()).toContain(
       'audit-provider上游：provider-audit-model',
@@ -535,8 +534,7 @@ describe('请求日志搜索与详情检查', () => {
     expect(wrapper.get('[data-test="log-model-id"]').text()).toContain('Audit Model')
     const row = wrapper.get(`[data-test="request-log-${userLog.id}"]`)
     expect(row.text()).toContain('audit-model')
-    expect(row.text()).toContain('调用：fast-chat')
-    expect(row.text()).toContain('实际：gpt-4.1-mini')
+    expect(row.text()).toContain('别名解析：fast-chat → gpt-4.1-mini')
     expect(row.text()).not.toContain('audit-provider')
     expect(row.text()).not.toContain('provider-audit-model')
 
@@ -548,7 +546,7 @@ describe('请求日志搜索与详情检查', () => {
     wrapper.unmount()
   })
 
-  it('列表和详情为历史空模型身份显示占位符', async () => {
+  it('模型身份相同或缺失时收起冗余的调用与实际模型行', async () => {
     const historicalDetail: RequestLogDetail = {
       ...detail,
       id: secondLog.id,
@@ -565,13 +563,87 @@ describe('请求日志搜索与详情检查', () => {
     await flushPromises()
 
     const row = wrapper.get(`[data-test="request-log-${secondLog.id}"]`)
-    expect(row.text()).toContain('调用：—')
-    expect(row.text()).toContain('实际：—')
+    expect(row.find('[data-test="log-model-selectors"]').exists()).toBe(false)
     await wrapper.get(`[data-test="inspect-log-${secondLog.id}"]`).trigger('click')
     await flushPromises()
     const drawerText = document.body.querySelector('.request-detail-drawer')?.textContent ?? ''
-    expect(drawerText).toContain('调用：—')
-    expect(drawerText).toContain('实际：—')
+    expect(drawerText).not.toContain('别名解析：')
+    wrapper.unmount()
+  })
+
+  it('模型不存在时按客户端请求名记录并显示日志，不创建或误报已删除模型', async () => {
+    const missingModel: RequestLogSummary = {
+      ...firstLog,
+      id: '44444444-4444-4444-8444-444444444444',
+      model_id: null,
+      model_name: null,
+      requested_model: 'future-model-9',
+      resolved_model: null,
+      provider_id: null,
+      provider_name: null,
+      model_route_id: null,
+      route_upstream_model: null,
+      status: 'failed',
+      error_code: 'model_not_found',
+      http_status: 404,
+    }
+    server.use(
+      http.get('/admin/request-logs', () => HttpResponse.json({ items: [missingModel], next_cursor: null })),
+      http.get('/admin/request-logs/:requestId', () => HttpResponse.json({
+        ...missingModel,
+        request_detail: { body: { model: 'future-model-9' } },
+        response_detail: null,
+      })),
+    )
+    const wrapper = mountRequestLogs()
+    await flushPromises()
+
+    const row = wrapper.get(`[data-test="request-log-${missingModel.id}"]`)
+    expect(row.text()).toContain('未登记模型：future-model-9')
+    expect(row.text()).toContain('model_not_found')
+    expect(row.text()).not.toContain('已删除模型')
+    await wrapper.get(`[data-test="inspect-log-${missingModel.id}"]`).trigger('click')
+    await flushPromises()
+    const drawer = document.body.querySelector('.request-detail-drawer')
+    expect(drawer?.textContent).toContain('未登记模型：future-model-9')
+    expect(drawer?.textContent).not.toContain('已删除模型')
+    wrapper.unmount()
+  })
+
+  it('处理中且尚无供应商或路由时显示等待状态，不误报为已删除', async () => {
+    const pending: RequestLogSummary = {
+      ...firstLog,
+      id: '33333333-3333-4333-8333-333333333333',
+      status: 'started',
+      provider_id: null,
+      provider_name: null,
+      model_route_id: null,
+      route_upstream_model: null,
+      requested_model: 'gpt-6.1-sol',
+      resolved_model: 'gpt-6.1-sol',
+      completed_at: null,
+    }
+    server.use(
+      http.get('/admin/request-logs', () => HttpResponse.json({ items: [pending], next_cursor: null })),
+      http.get('/admin/request-logs/:requestId', () => HttpResponse.json({ ...pending, request_detail: null, response_detail: null })),
+    )
+    const wrapper = mountRequestLogs()
+    await flushPromises()
+
+    const row = wrapper.get(`[data-test="request-log-${pending.id}"]`)
+    expect(row.text()).toContain('等待供应商')
+    expect(row.text()).toContain('等待上游路由')
+    expect(row.text()).not.toContain('已删除供应商')
+    expect(row.text()).not.toContain('已删除路由')
+    expect(row.find('[data-test="log-model-selectors"]').exists()).toBe(false)
+
+    await wrapper.get(`[data-test="inspect-log-${pending.id}"]`).trigger('click')
+    await flushPromises()
+    const drawer = document.body.querySelector('.request-detail-drawer')
+    expect(drawer?.textContent).toContain('等待供应商')
+    expect(drawer?.textContent).toContain('等待上游路由')
+    expect(drawer?.textContent).not.toContain('已删除供应商')
+    expect(drawer?.textContent).not.toContain('已删除路由')
     wrapper.unmount()
   })
 
@@ -601,8 +673,7 @@ describe('请求日志搜索与详情检查', () => {
     expect(document.body.textContent).toContain('789')
     expect(document.body.textContent).toContain('123')
     const drawerText = document.body.querySelector('.request-detail-drawer')?.textContent ?? ''
-    expect(drawerText).toContain('调用：fast-chat')
-    expect(drawerText).toContain('实际：gpt-4.1-mini')
+    expect(drawerText).toContain('别名解析：fast-chat → gpt-4.1-mini')
     expect(document.body.textContent).toContain('<script>window.__unsafe = true</script>')
     expect(document.body.querySelector('script')).toBeNull()
     const requestDetails = document.body.querySelector('[data-test="request-json-section"]')

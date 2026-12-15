@@ -312,7 +312,7 @@ async def test_http_model_selector_whitespace_is_normalized_before_audit_and_exa
     audit_records: tuple[User, User, ApiKey, Model, Provider, ModelRoute],
     audit_settings: Settings,
 ) -> None:
-    admin, member, api_key, _, _, _ = audit_records
+    admin, member, api_key, configured_model, _, _ = audit_records
     normalized_selector = "missing-audit-model"
     padded_selector = f"  {normalized_selector}  "
     service = GatewayService(
@@ -359,9 +359,17 @@ async def test_http_model_selector_whitespace_is_normalized_before_audit_and_exa
 
     assert normalized_filter.status_code == 200, normalized_filter.text
     assert padded_filter.status_code == 200, padded_filter.text
+    filtered_logs = normalized_filter.json()["items"]
+    assert filtered_logs[0]["model_id"] is None
+    assert filtered_logs[0]["model_name"] is None
+    assert filtered_logs[0]["requested_model"] == normalized_selector
+    assert filtered_logs[0]["resolved_model"] is None
+    assert filtered_logs[0]["error_code"] == "model_not_found"
+    catalog_models = (await session.scalars(select(Model.canonical_name))).all()
+    assert catalog_models == [configured_model.canonical_name]
     assert (
         stored.requested_model,
-        [item["id"] for item in normalized_filter.json()["items"]],
+        [item["id"] for item in filtered_logs],
         padded_filter.json()["items"],
     ) == (normalized_selector, [stored.id], [])
 

@@ -130,6 +130,27 @@ function statusTagType(status: RequestStatus): 'success' | 'danger' | 'info' {
   return 'info'
 }
 
+function hasModelAlias(log: RequestLogSummary | UserRequestLogSummary): boolean {
+  return log.requested_model !== null && log.resolved_model !== null && log.requested_model !== log.resolved_model
+}
+
+function providerLabel(log: RequestLogSummary): string {
+  if (log.provider_name !== null) return log.provider_name
+  return log.status === 'started' ? '等待供应商' : '已删除供应商'
+}
+
+function routeLabel(log: RequestLogSummary): string {
+  if (log.route_upstream_model !== null) return log.route_upstream_model
+  return log.status === 'started' ? '等待上游路由' : '已删除路由'
+}
+
+function modelLabel(log: RequestLogSummary | UserRequestLogSummary): string {
+  if (log.error_code === 'model_not_found' && log.requested_model !== null) {
+    return `未登记模型：${log.requested_model}`
+  }
+  return log.model_name ?? log.resolved_model ?? '已删除模型'
+}
+
 function optionalInteger(value: string | number): number | undefined {
   const normalized = String(value).trim()
   return normalized === '' ? undefined : Number(normalized)
@@ -482,15 +503,14 @@ onBeforeUnmount(() => {
               <td v-else>{{ apiKeyLabel(log.api_key_name) }}</td>
               <td>
                 <div class="entity-cell entity-cell--model">
-                  <strong>{{ log.model_name ?? '已删除模型' }}</strong>
-                  <div class="model-selectors" data-test="log-model-selectors">
-                    <small>调用：{{ log.requested_model ?? '—' }}</small>
-                    <small>实际：{{ log.resolved_model ?? '—' }}</small>
+                  <strong>{{ modelLabel(log) }}</strong>
+                  <div v-if="hasModelAlias(log)" class="model-selectors" data-test="log-model-selectors">
+                    <small>别名解析：{{ log.requested_model }} → {{ log.resolved_model }}</small>
                   </div>
                   <template v-if="auth.isAdmin">
                     <div class="provider-route" data-test="log-provider-route">
-                      <span>{{ (log as RequestLogSummary).provider_name ?? '已删除供应商' }}</span>
-                      <small>上游：{{ (log as RequestLogSummary).route_upstream_model ?? '已删除路由' }}</small>
+                      <span>{{ providerLabel(log as RequestLogSummary) }}</span>
+                      <small>上游：{{ routeLabel(log as RequestLogSummary) }}</small>
                     </div>
                   </template>
                 </div>

@@ -72,6 +72,27 @@ function statusTagType(status: RequestStatus): 'success' | 'danger' | 'warning' 
   return 'info'
 }
 
+function hasModelAlias(log: RequestLogDetail | UserRequestLogDetail): boolean {
+  return log.requested_model !== null && log.resolved_model !== null && log.requested_model !== log.resolved_model
+}
+
+function providerLabel(log: RequestLogDetail): string {
+  if (log.provider_name !== null) return log.provider_name
+  return log.status === 'started' ? '等待供应商' : '已删除供应商'
+}
+
+function routeLabel(log: RequestLogDetail): string {
+  if (log.route_upstream_model !== null) return log.route_upstream_model
+  return log.status === 'started' ? '等待上游路由' : '已删除路由'
+}
+
+function modelLabel(log: RequestLogDetail | UserRequestLogDetail): string {
+  if (log.error_code === 'model_not_found' && log.requested_model !== null) {
+    return `未登记模型：${log.requested_model}`
+  }
+  return log.model_name ?? log.resolved_model ?? '已删除模型'
+}
+
 function httpStatusKind(status: number | null): 'success' | 'warning' | 'danger' | 'neutral' {
   if (status === null) return 'neutral'
   if (status >= 200 && status < 300) return 'success'
@@ -313,15 +334,14 @@ const riskCallViews = computed(() => (detail.value?.tool_risk?.calls ?? []).map(
             <ElIcon><Cpu /></ElIcon>
             模型
           </div>
-          <div class="hero-value hero-model-name">{{ detail.model_name ?? '已删除模型' }}</div>
-          <div class="hero-model-identities">
-            <span>调用：{{ detail.requested_model ?? '—' }}</span>
-            <span>实际：{{ detail.resolved_model ?? '—' }}</span>
+          <div class="hero-value hero-model-name">{{ modelLabel(detail) }}</div>
+          <div v-if="hasModelAlias(detail)" class="hero-model-identities">
+            <span>别名解析：{{ detail.requested_model }} → {{ detail.resolved_model }}</span>
           </div>
           <div v-if="!hideSensitive" class="hero-sub">
-            <span>{{ (detail as RequestLogDetail).provider_name ?? '已删除供应商' }}</span>
+            <span>{{ providerLabel(detail as RequestLogDetail) }}</span>
             <span class="hero-sep">·</span>
-            <span>{{ (detail as RequestLogDetail).route_upstream_model ?? '已删除路由' }}</span>
+            <span>{{ routeLabel(detail as RequestLogDetail) }}</span>
           </div>
         </div>
 
