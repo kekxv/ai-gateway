@@ -430,7 +430,7 @@ describe('请求日志搜索与详情检查', () => {
 
     for (const heading of [
       '用户 / 密钥', '模型 / 供应商 / 上游模型', '请求信息',
-      '令牌', '用户费用 / 成本费用', '延迟 / 首个令牌',
+      '令牌 / 费用', '延迟 / 首个令牌',
       '错误代码', '创建时间',
     ]) {
       expect(wrapper.text()).toContain(heading)
@@ -453,9 +453,9 @@ describe('请求日志搜索与详情检查', () => {
     expect(row.text()).toContain('失败')
     expect(row.text()).toContain('HTTP 502')
     expect(row.text()).toContain('会话路由：命中原供应商')
-    expect(row.text()).toContain(`¥${firstLog.cost}`)
-    expect(row.text()).toContain('1234 / 56')
-    expect(row.text()).toContain('缓存读 789 · 写入 123')
+    expect(row.get('[data-test="log-usage-cost"]').text()).toContain(`¥${firstLog.cost}`)
+    expect(row.get('[data-test="log-token-totals"]').text()).toContain('输入1234输出56')
+    expect(row.get('.cache-usage').text()).toContain('缓存读 789缓存写 123')
     wrapper.unmount()
   })
 
@@ -782,8 +782,8 @@ describe('请求日志搜索与详情检查', () => {
 it('列表标记工具风险、显示命中原因并传递风险筛选', async () => {
   const risk = { version: 1, level: 'critical' as const, incomplete: false, findings: [{ rule: 'recursive_delete', level: 'critical' as const, reason: '删除根目录、系统目录或用户目录' }] }
   const wrapper = await mountLogs([{ ...firstLog, tool_risk_level: 'critical', tool_risk: risk }])
-  expect(wrapper.get('[data-test="tool-risk-badge"]').text()).toBe('严重风险')
-  expect(wrapper.text()).toContain('删除根目录、系统目录或用户目录')
+  expect(wrapper.get('[data-test="tool-risk-badge"]').text()).toBe('工具严重风险')
+  expect(wrapper.get('.risk-detail-trigger').attributes('title')).toContain('删除根目录、系统目录或用户目录')
   let riskFilter: string | null = null
   server.use(http.get('/admin/request-logs', ({ request }) => {
     riskFilter = new URL(request.url).searchParams.get('tool_risk_level')

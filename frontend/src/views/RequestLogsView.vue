@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { cacheWriteBreakdown } from '@/utils/cache'
+import { unknownCacheWriteTokens } from '@/utils/cache'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Refresh, Search, View } from '@element-plus/icons-vue'
 import {
@@ -43,7 +43,7 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import RequestLogDetailDrawer from '@/components/request-logs/RequestLogDetailDrawer.vue'
 import { useAuthStore } from '@/stores/auth'
 import { sumDecimals } from '@/utils/decimal'
-import { formatDateTime, formatDuration, formatMoney } from '@/utils/format'
+import { formatDateTime, formatDateTimeShort, formatDuration, formatMoney } from '@/utils/format'
 
 interface FilterDraft {
   toolRiskLevel: '' | 'risky' | 'high' | 'critical' | 'none' | 'unscanned'
@@ -115,6 +115,26 @@ const sessionAffinityLabels: Readonly<Record<string, string>> = {
   no_binding_or_expired: '无有效绑定',
   lookup_failed: '查询失败',
   bound_provider_unavailable: '原供应商不可用',
+}
+
+const sessionAffinityDescriptions: Readonly<Record<string, string>> = {
+  matched: '已识别当前会话，继续使用绑定的供应商。',
+  no_affinity_key: '请求未携带可识别的会话 ID，也没有可用于识别会话的消息。',
+  no_binding_or_expired: '当前 API 密钥与会话 ID 没有有效绑定：可能是首次请求、会话 ID 或密钥已变更，或原绑定已过期。',
+  lookup_failed: '会话绑定查询失败，本次按常规路由选择供应商。',
+  bound_provider_unavailable: '原供应商当前没有可用路由，本次已选择其他供应商。',
+}
+
+function cacheWriteDetails(log: RequestLogSummary | UserRequestLogSummary): Array<{ label: string; value: number }> {
+  return [
+    { label: '30 分钟', value: log.cache_write_tokens_30m ?? 0 },
+    { label: '12 小时', value: log.cache_write_tokens_12h ?? 0 },
+    { label: '未区分', value: unknownCacheWriteTokens(log.cache_write_tokens, log.cache_write_tokens_30m, log.cache_write_tokens_12h) },
+  ].filter((item) => item.value > 0)
+}
+
+function toolRiskDescription(log: RequestLogSummary | UserRequestLogSummary): string {
+  return [...new Set(log.tool_risk?.findings.map((item) => item.reason) ?? [])].join('；')
 }
 
 const protocolLabels: Readonly<Record<Protocol, string>> = {
@@ -357,10 +377,20 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="filter-grid" :class="{ 'filter-grid--compact': !auth.isAdmin }">
+      <div class="filter-grid filter-grid--primary">
+        <label v-if="auth.isAdmin">
+          <span>供应商</span>
+          <select v-model="filters.providerId" data-test="log-provider-id" :disabled="filterOptionsLoading" @change="applyFilters">
+            <option value="">全部供应商</option>
+            <option v-for="provider in providers" :key="provider.id" :value="provider.id">{{ provider.name }}</option>
+          </select>
+        </label>
         <label>
-          <span>请求 ID</span>
-          <input v-model="filters.requestId" data-test="log-request-id" type="search" placeholder="输入完整请求 ID" @change="applyFilters">
+          <span>模型</span>
+          <select v-model="filters.modelId" data-test="log-model-id" :disabled="filterOptionsLoading" @change="applyFilters">
+            <option value="">全部模型</option>
+            <option v-for="model in models" :key="model.id" :value="model.id">{{ model.display_name }}</option>
+          </select>
         </label>
         <label v-if="auth.isAdmin">
           <span>用户</span>
@@ -377,32 +407,6 @@ onBeforeUnmount(() => {
           </select>
         </label>
         <label>
-          <span>模型</span>
-          <select v-model="filters.modelId" data-test="log-model-id" :disabled="filterOptionsLoading" @change="applyFilters">
-            <option value="">全部模型</option>
-            <option v-for="model in models" :key="model.id" :value="model.id">{{ model.display_name }}</option>
-          </select>
-        </label>
-        <label>
-          <span>调用模型</span>
-          <input v-model="filters.requestedModel" data-test="log-requested-model" type="search" placeholder="输入调用时的模型名" @change="applyFilters">
-        </label>
-        <label>
-          <span>实际模型</span>
-          <input v-model="filters.resolvedModel" data-test="log-resolved-model" type="search" placeholder="输入解析后的模型名" @change="applyFilters">
-        </label>
-        <label v-if="auth.isAdmin">
-          <span>供应商</span>
-          <select v-model="filters.providerId" data-test="log-provider-id" :disabled="filterOptionsLoading" @change="applyFilters">
-            <option value="">全部供应商</option>
-            <option v-for="provider in providers" :key="provider.id" :value="provider.id">{{ provider.name }}</option>
-          </select>
-        </label>
-        <label>
-          <span>工具调用风险</span>
-          <select v-model="filters.toolRiskLevel" data-test="log-tool-risk" @change="applyFilters"><option value="">全部</option><option value="risky">有风险（全部）</option><option value="critical">严重风险</option><option value="high">高风险</option><option value="none">未命中规则</option><option value="unscanned">未检测</option></select>
-        </label>
-        <label>
           <span>状态</span>
           <select v-model="filters.status" data-test="log-status" @change="applyFilters">
             <option value="">全部状态</option>
@@ -411,6 +415,24 @@ onBeforeUnmount(() => {
             <option value="failed">失败</option>
             <option value="client_disconnected">客户端已断开</option>
           </select>
+        </label>
+        <label>
+          <span>工具调用风险</span>
+          <select v-model="filters.toolRiskLevel" data-test="log-tool-risk" @change="applyFilters"><option value="">全部</option><option value="risky">有风险（全部）</option><option value="critical">严重风险</option><option value="high">高风险</option><option value="none">未命中规则</option><option value="unscanned">未检测</option></select>
+        </label>
+      </div>
+      <div class="filter-grid filter-grid--secondary">
+        <label class="filter-field--wide">
+          <span>请求 ID</span>
+          <input v-model="filters.requestId" data-test="log-request-id" type="search" placeholder="输入完整请求 ID" @change="applyFilters">
+        </label>
+        <label>
+          <span>调用模型</span>
+          <input v-model="filters.requestedModel" data-test="log-requested-model" type="search" placeholder="输入调用时的模型名" @change="applyFilters">
+        </label>
+        <label>
+          <span>实际模型</span>
+          <input v-model="filters.resolvedModel" data-test="log-resolved-model" type="search" placeholder="输入解析后的模型名" @change="applyFilters">
         </label>
         <label>
           <span>协议</span>
@@ -422,14 +444,6 @@ onBeforeUnmount(() => {
           </select>
         </label>
         <label>
-          <span>开始时间</span>
-          <input v-model="filters.createdFrom" data-test="log-created-from" type="datetime-local" @change="applyFilters">
-        </label>
-        <label>
-          <span>结束时间</span>
-          <input v-model="filters.createdTo" data-test="log-created-to" type="datetime-local" @change="applyFilters">
-        </label>
-        <label>
           <span>每页条数</span>
           <select v-model.number="pageSize" data-test="log-page-size" @change="applyFilters">
             <option :value="25">25 条</option>
@@ -437,6 +451,14 @@ onBeforeUnmount(() => {
             <option :value="100">100 条</option>
             <option :value="200">200 条</option>
           </select>
+        </label>
+        <label class="filter-field--date">
+          <span>开始时间</span>
+          <input v-model="filters.createdFrom" data-test="log-created-from" type="datetime-local" @change="applyFilters">
+        </label>
+        <label class="filter-field--date">
+          <span>结束时间</span>
+          <input v-model="filters.createdTo" data-test="log-created-to" type="datetime-local" @change="applyFilters">
         </label>
       </div>
     </section>
@@ -476,6 +498,16 @@ onBeforeUnmount(() => {
       <ElEmpty v-else-if="logs.length === 0" description="暂无匹配的请求日志" />
       <div v-else class="table-scroll">
         <table class="log-table">
+          <colgroup>
+            <col class="column-identity">
+            <col class="column-model">
+            <col class="column-request">
+            <col class="column-usage-cost">
+            <col class="column-latency">
+            <col class="column-error">
+            <col class="column-created">
+            <col class="column-actions">
+          </colgroup>
           <thead>
             <tr>
               <th v-if="auth.isAdmin">用户 / 密钥</th>
@@ -483,10 +515,8 @@ onBeforeUnmount(() => {
               <th v-if="auth.isAdmin">模型 / 供应商 / 上游模型</th>
               <th v-else>模型</th>
               <th>请求信息</th>
-              <th>令牌</th>
-              <th>{{ auth.isAdmin ? '用户费用 / 成本费用' : '费用' }}</th>
+              <th>令牌 / 费用</th>
               <th>延迟 / 首个令牌</th>
-              <th>工具调用风险</th>
               <th>错误代码</th>
               <th>创建时间</th>
               <th>操作</th>
@@ -515,8 +545,8 @@ onBeforeUnmount(() => {
                   </template>
                 </div>
               </td>
-              <td>
-                <div class="request-info-tags">
+              <td class="request-info-cell">
+                <div class="request-info-tags" data-test="log-request-info">
                   <ElTag size="small" effect="plain">
                     {{ protocolLabels[log.inbound_protocol] }} → {{ log.outbound_protocol === null ? '无出站协议' : protocolLabels[log.outbound_protocol] }}
                   </ElTag>
@@ -530,6 +560,7 @@ onBeforeUnmount(() => {
                     effect="plain"
                     :type="log.session_affinity_status === 'matched' ? 'success' : 'warning'"
                     :data-test="`session-affinity-${log.session_affinity_status}`"
+                    :title="sessionAffinityDescriptions[log.session_affinity_status]"
                   >
                     会话路由：{{ sessionAffinityLabels[log.session_affinity_status] ?? log.session_affinity_status }}
                   </ElTag>
@@ -539,26 +570,59 @@ onBeforeUnmount(() => {
                   <ElTag v-if="log.http_status !== null" size="small" effect="plain" :type="log.http_status >= 400 ? 'danger' : 'success'">
                     HTTP {{ log.http_status }}
                   </ElTag>
+                  <button
+                    v-if="log.tool_risk_level === 'critical' || log.tool_risk_level === 'high'"
+                    class="risk-detail-trigger"
+                    type="button"
+                    :title="toolRiskDescription(log)"
+                    aria-label="查看工具调用风险详情"
+                    @click="inspect(log.id)"
+                  >
+                    <ElTag size="small" effect="light" :type="log.tool_risk_level === 'critical' ? 'danger' : 'warning'" data-test="tool-risk-badge">
+                      工具{{ log.tool_risk_level === 'critical' ? '严重风险' : '高风险' }}
+                    </ElTag>
+                  </button>
+                  <ElTag v-else-if="!log.tool_risk_level || log.tool_risk?.incomplete" size="small" effect="plain" :type="log.tool_risk?.incomplete ? 'warning' : 'info'" data-test="tool-risk-status">
+                    {{ log.tool_risk?.incomplete ? '工具检测不完整' : '工具风险未检测' }}
+                  </ElTag>
+                  <ElTag v-if="log.tool_risk?.incomplete && (log.tool_risk_level === 'high' || log.tool_risk_level === 'critical')" size="small" type="warning" effect="plain">检测不完整</ElTag>
                 </div>
               </td>
-              <td>
-                <div>{{ log.prompt_tokens }} / {{ log.completion_tokens }}</div>
-                <small>缓存读 {{ log.cache_read_tokens }} · 写入 {{ log.cache_write_tokens }} · {{ cacheWriteBreakdown(log.cache_write_tokens, log.cache_write_tokens_30m, log.cache_write_tokens_12h) }}</small>
+              <td class="usage-cost-cell" data-test="log-usage-cost">
+                <div class="usage-cost-grid">
+                  <div class="money-metric money-metric--user" data-test="log-user-cost">
+                    <small>{{ auth.isAdmin ? '用户费用' : '费用' }}</small>
+                    <span class="exact-value" :title="formatMoney(log.cost)">{{ formatMoney(log.cost) }}</span>
+                  </div>
+                  <div class="usage-cost-details">
+                    <div class="usage-cell">
+                      <div class="token-pair" data-test="log-token-totals">
+                        <span class="token-metric token-metric--input"><small>输入</small><strong>{{ log.prompt_tokens }}</strong></span>
+                        <span class="token-metric token-metric--output"><small>输出</small><strong>{{ log.completion_tokens }}</strong></span>
+                      </div>
+                      <div v-if="log.cache_read_tokens > 0 || log.cache_write_tokens > 0" class="cache-usage">
+                        <span class="token-metric"><small>缓存读</small> <b>{{ log.cache_read_tokens }}</b></span>
+                        <span class="token-metric"><small>缓存写</small> <b>{{ log.cache_write_tokens }}</b></span>
+                      </div>
+                      <small v-else class="usage-empty">无缓存用量</small>
+                      <div v-if="cacheWriteDetails(log).length" class="cache-write-details" data-test="log-cache-write-details">
+                        <span v-for="item in cacheWriteDetails(log)" :key="item.label">{{ item.label }} <b>{{ item.value }}</b></span>
+                      </div>
+                    </div>
+                    <div v-if="auth.isAdmin" class="money-metric money-metric--internal" data-test="log-internal-cost">
+                      <small>成本</small>
+                      <span class="exact-value" :title="formatMoney((log as RequestLogSummary).cost_amount ?? '0')">{{ formatMoney((log as RequestLogSummary).cost_amount ?? '0') }}</span>
+                    </div>
+                  </div>
+                </div>
               </td>
-              <td class="exact-value">
-                <div>{{ formatMoney(log.cost) }}</div>
-                <small v-if="auth.isAdmin">成本 {{ formatMoney((log as RequestLogSummary).cost_amount ?? '0') }}</small>
+              <td class="latency-cell">
+                <span><small>总耗时</small>{{ formatDuration(log.latency_ms) }}</span>
+                <span><small>首令牌</small>{{ formatDuration(log.first_token_ms) }}</span>
               </td>
-              <td>{{ formatDuration(log.latency_ms) }} / {{ formatDuration(log.first_token_ms) }}</td>
-              <td class="tool-risk-cell">
-                <ElTag v-if="log.tool_risk_level === 'critical' || log.tool_risk_level === 'high'" :type="log.tool_risk_level === 'critical' ? 'danger' : 'warning'" data-test="tool-risk-badge">{{ log.tool_risk_level === 'critical' ? '严重风险' : '高风险' }}</ElTag>
-                <small v-else>{{ !log.tool_risk_level ? '未检测' : log.tool_risk?.incomplete ? '检测不完整' : '未命中规则' }}</small>
-                <small v-for="reason in [...new Set(log.tool_risk?.findings.map(item => item.reason) ?? [])]" :key="reason">{{ reason }}</small>
-                <small v-if="log.tool_risk?.incomplete && log.tool_risk_level !== 'none'">检测不完整</small>
-              </td>
-              <td>{{ log.error_code ?? '—' }}</td>
-              <td>{{ formatDateTime(log.created_at) }}</td>
-              <td>
+              <td class="error-cell">{{ log.error_code ?? '—' }}</td>
+              <td class="created-cell" :title="formatDateTime(log.created_at)">{{ formatDateTimeShort(log.created_at) }}</td>
+              <td class="actions-cell">
                 <ElButton :data-test="`inspect-log-${log.id}`" size="small" @click="inspect(log.id)">
                   <ElIcon><View /></ElIcon>
                   检查详情
@@ -586,8 +650,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.tool-risk-cell { min-width: 10rem; max-width: 16rem; }
-.tool-risk-cell small { display: block; white-space: normal; overflow-wrap: anywhere; margin-top: .25rem; }
 .filter-panel,
 .log-panel {
   overflow: hidden;
@@ -645,17 +707,29 @@ onBeforeUnmount(() => {
 
 .filter-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 0.5rem 0.65rem;
   margin-top: 0.6rem;
 }
 
-.filter-grid--compact {
-  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+.filter-grid--secondary {
+  padding-top: 0.7rem;
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--gateway-border);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.filter-field--wide {
+  grid-column: span 2;
+}
+
+.filter-field--date {
+  grid-column: span 3;
 }
 
 .filter-grid label {
   display: grid;
+  min-width: 0;
   gap: 0.2rem;
   color: var(--gateway-muted);
   font-size: 0.72rem;
@@ -663,7 +737,9 @@ onBeforeUnmount(() => {
 
 .filter-grid input,
 .filter-grid select {
+  box-sizing: border-box;
   width: 100%;
+  min-width: 0;
   min-height: 2rem;
   padding: 0.3rem 0.5rem;
   color: var(--gateway-text);
@@ -699,9 +775,18 @@ onBeforeUnmount(() => {
 
 .log-table {
   width: 100%;
-  min-width: 94rem;
+  min-width: 86rem;
+  table-layout: fixed;
   border-collapse: collapse;
 }
+
+.column-identity { width: 11rem; }
+.column-model { width: 13rem; }
+.column-usage-cost { width: 17rem; }
+.column-latency { width: 9rem; }
+.column-error { width: 8rem; }
+.column-created { width: 9rem; }
+.column-actions { width: 6.5rem; }
 
 .log-table th,
 .log-table td {
@@ -709,7 +794,8 @@ onBeforeUnmount(() => {
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--gateway-border);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .log-table th {
@@ -730,6 +816,7 @@ onBeforeUnmount(() => {
 
 .entity-cell {
   display: grid;
+  font-size: 0.8rem;
   gap: 0.1rem;
   line-height: 1.35;
 }
@@ -759,9 +846,188 @@ onBeforeUnmount(() => {
 
 .request-info-tags {
   display: flex;
-  max-width: 18rem;
+  width: 100%;
+  min-width: 0;
   flex-wrap: wrap;
   gap: 0.3rem;
+}
+
+.request-info-tags :deep(.el-tag) {
+  height: auto;
+  min-height: 1.4rem;
+  max-width: 100%;
+  padding: 0.15rem 0.4rem;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.risk-detail-trigger {
+  display: inline-flex;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+}
+
+.risk-detail-trigger:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+}
+
+.usage-cost-grid {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.usage-cost-details {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.money-metric.money-metric--user {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.55rem;
+  padding-bottom: 0.1rem;
+}
+
+.money-metric--user .exact-value {
+  color: var(--gateway-text);
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.money-metric.money-metric--internal {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
+}
+
+.usage-cell {
+  min-width: 0;
+  font-size: 0.76rem;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+
+.token-pair,
+.cache-usage {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.token-metric {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 0.1rem 0.3rem;
+  padding: 0.2rem 0.4rem;
+  background: #f6f8fb;
+  border: 1px solid #e8edf4;
+  border-radius: 0.35rem;
+}
+
+.token-metric--input {
+  background: #f0f6ff;
+  border-color: #deebff;
+}
+
+.token-metric--output {
+  background: #f0f9f6;
+  border-color: #dcefe7;
+}
+
+.token-metric strong,
+.token-metric b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.token-pair small,
+.usage-empty,
+.cache-usage,
+.money-metric small,
+.latency-cell small {
+  color: var(--gateway-muted);
+  font-size: 0.72rem;
+}
+
+.token-pair strong {
+  font-size: 0.83rem;
+  font-weight: 600;
+}
+
+.cache-usage,
+.cache-write-details {
+  margin-top: 0.3rem;
+}
+
+.cache-usage b,
+.cache-write-details b {
+  font-weight: 500;
+}
+
+.cache-write-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.35rem;
+  font-size: 0.68rem;
+}
+
+.cache-write-details span {
+  padding: 0.1rem 0.3rem;
+  color: var(--gateway-muted);
+  background: var(--gateway-bg);
+  border: 1px solid var(--gateway-border);
+  border-radius: 4px;
+}
+
+.money-metric {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.money-metric.money-metric--internal {
+  margin-top: 0;
+  color: var(--gateway-muted);
+  font-size: 0.76rem;
+}
+
+.money-metric .exact-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.latency-cell span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.4rem;
+  margin-bottom: 0.35rem;
+  font-size: 0.76rem;
+}
+
+.error-cell,
+.created-cell {
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.actions-cell {
+  position: sticky;
+  right: 0;
+  padding-right: 0.5rem;
+  padding-left: 0.5rem;
+  background: var(--gateway-panel);
 }
 
 .table-skeleton {
@@ -769,7 +1035,17 @@ onBeforeUnmount(() => {
   margin: 1rem;
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1400px) {
+  .filter-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .filter-field--date {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 1000px) {
   .filter-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -788,6 +1064,11 @@ onBeforeUnmount(() => {
 
   .filter-grid {
     grid-template-columns: 1fr;
+  }
+
+  .filter-field--wide,
+  .filter-field--date {
+    grid-column: auto;
   }
 
   .pagination {
