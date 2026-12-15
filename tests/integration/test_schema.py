@@ -27,6 +27,7 @@ from ai_gateway.db.models import (
     Model,
     ModelRoute,
     Provider,
+    ProviderModel,
     ProviderProtocol,
     RequestLog,
     RequestLogDetail,
@@ -428,7 +429,7 @@ def test_required_unique_constraints_and_indexes_are_declared() -> None:
     }
 
 
-async def test_model_route_is_unique_per_model_provider(session) -> None:
+async def test_model_route_is_unique_per_model_provider_model(session) -> None:
     model = Model(
         canonical_name="gateway-model",
         display_name="Gateway Model",
@@ -436,12 +437,14 @@ async def test_model_route_is_unique_per_model_provider(session) -> None:
         output_price_per_million=Decimal("0"),
     )
     provider = Provider(name="vendor", credential_encrypted=b"secret")
+    provider_model = ProviderModel(provider=provider, upstream_name="gpt-4.1-mini")
+    alternate_provider_model = ProviderModel(provider=provider, upstream_name="gpt-4.1")
     protocol = ProviderProtocol(
         provider=provider,
         protocol=Protocol.OPENAI,
         base_url="https://api.example.com/v1",
     )
-    session.add_all([model, provider, protocol])
+    session.add_all([model, provider, protocol, provider_model, alternate_provider_model])
     await session.flush()
 
     session.add_all(
@@ -449,18 +452,31 @@ async def test_model_route_is_unique_per_model_provider(session) -> None:
             ModelRoute(
                 model_id=model.id,
                 provider_id=provider.id,
+                provider_model_id=provider_model.id,
                 upstream_model="gpt-4.1-mini",
                 weight=100,
             ),
             ModelRoute(
                 model_id=model.id,
                 provider_id=provider.id,
-                upstream_model="gpt-4.1-mini-duplicate",
+                provider_model_id=alternate_provider_model.id,
+                upstream_model="gpt-4.1",
                 weight=100,
             ),
         ]
     )
 
+    await session.commit()
+
+    session.add(
+        ModelRoute(
+            model_id=model.id,
+            provider_id=provider.id,
+            provider_model_id=provider_model.id,
+            upstream_model="gpt-4.1-mini",
+            weight=100,
+        )
+    )
     with pytest.raises(IntegrityError):
         await session.commit()
 

@@ -84,11 +84,31 @@ jobs:
         run: uv run mypy src scripts
 
       - name: Test with coverage
-        run: >-
-          uv run pytest -W error
-          --cov=ai_gateway
-          --cov-report=term-missing
-          --cov-fail-under=90
+        run: |
+          set +e
+          uv run pytest -W error --tb=short --cov=ai_gateway --cov-report=term-missing --cov-fail-under=90 2>&1 | tee "$RUNNER_TEMP/pytest.log"
+          test_status=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$test_status" -ne 0 ]; then
+            {
+              echo "## Pytest failure summary"
+              echo
+              echo '```text'
+              awk '
+                /^=+ FAILURES =+$/ { in_failures = 1 }
+                /^=+ tests coverage =+$/ { in_failures = 0 }
+                in_failures && lines < 140 { print; lines++ }
+              ' "$RUNNER_TEMP/pytest.log"
+              awk '
+                /^=+ short test summary info =+$/ { in_summary = 1 }
+                in_summary { print }
+              ' "$RUNNER_TEMP/pytest.log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          exit "$test_status"
 
       - name: Lint frontend
         run: npm --prefix frontend run lint
