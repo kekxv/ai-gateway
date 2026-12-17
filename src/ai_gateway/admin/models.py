@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, NoReturn, cast
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import delete, or_, select, update
@@ -106,6 +108,7 @@ async def list_models(session: Session, _: AdminUser) -> list[ModelResponse]:
                 selectinload(Model.price_tiers),
                 selectinload(Model.time_price_rules),
             )
+            .where(Model.archived_at.is_(None))
             .order_by(Model.id)
         )
     ).all()
@@ -117,7 +120,7 @@ async def list_available_models(session: Session, _: CurrentUser) -> list[UserMo
     models = (
         await session.scalars(
             select(Model)
-            .where(Model.enabled.is_(True))
+            .where(Model.enabled.is_(True), Model.archived_at.is_(None))
             .options(
                 selectinload(Model.price_tiers),
                 selectinload(Model.time_price_rules),
@@ -231,7 +234,7 @@ async def update_model(
 
 @models_router.delete("/{model_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_model(model_id: int, session: Session, _: AdminUser) -> Response:
-    await _get_model(session, model_id)
+    model = await _get_model(session, model_id)
     route_ids = list(
         await session.scalars(select(ModelRoute.id).where(ModelRoute.model_id == model_id))
     )
@@ -240,11 +243,16 @@ async def delete_model(model_id: int, session: Session, _: AdminUser) -> Respons
         history_filter = or_(history_filter, RequestLog.model_route_id.in_(route_ids))
     history_id = await session.scalar(select(RequestLog.id).where(history_filter).limit(1))
     if history_id is not None:
-        raise_auth_error(
-            status.HTTP_409_CONFLICT,
-            "model_has_history",
-            "Models with request history must be disabled instead of deleted",
+        model.enabled = False
+        model.archived_at = datetime.now(UTC).replace(tzinfo=None)
+        # Release the public canonical name for a replacement while preserving the row ID
+        # referenced by request logs. Requested/resolved selectors remain on each log.
+        model.canonical_name = f"archived-{model.id}-{uuid4().hex}"
+        await session.execute(
+            update(ModelRoute).where(ModelRoute.model_id == model_id).values(enabled=False)
         )
+        await session.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
     await session.execute(delete(ApiKeyModel).where(ApiKeyModel.model_id == model_id))
     await session.execute(delete(ModelRoute).where(ModelRoute.model_id == model_id))
     await session.execute(delete(Model).where(Model.id == model_id))
@@ -393,7 +401,7 @@ async def delete_model_route(route_id: int, session: Session, _: AdminUser) -> R
 async def _get_model(session: AsyncSession, model_id: int) -> Model:
     model = await session.scalar(
         select(Model)
-        .where(Model.id == model_id)
+        .where(Model.id == model_id, Model.archived_at.is_(None))
         .options(
             selectinload(Model.price_tiers),
             selectinload(Model.time_price_rules),
@@ -421,7 +429,10 @@ async def _validate_catalog_names(
     model_id: int | None,
     canonical_name: str,
 ) -> None:
-    model_query = select(Model.id).where(Model.canonical_name == canonical_name)
+    model_query = select(Model.id).where(
+        Model.canonical_name == canonical_name,
+        Model.archived_at.is_(None),
+    )
     if model_id is not None:
         model_query = model_query.where(Model.id != model_id)
     if await session.scalar(model_query.limit(1)) is not None:
@@ -438,7 +449,9 @@ async def _validate_route_relations(
     model_id: int,
     provider_id: int,
 ) -> None:
-    model = await session.get(Model, model_id)
+    model = await session.scalar(
+        select(Model).where(Model.id == model_id, Model.archived_at.is_(None))
+    )
     provider = await session.get(Provider, provider_id)
     protocol_id = await session.scalar(
         select(ProviderProtocol.id).where(ProviderProtocol.provider_id == provider_id).limit(1)

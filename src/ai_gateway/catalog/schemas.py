@@ -492,6 +492,7 @@ class ModelUpdate(BaseModel):
 
 class ModelResponse(BaseModel):
     id: int
+    archived_at: UtcDatetime | None = None
     canonical_name: str
     display_name: str
     category: str = "custom"

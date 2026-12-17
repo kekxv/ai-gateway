@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from uuid import uuid4
 
 import pytest
 from fastapi import Depends, FastAPI
@@ -12,7 +13,8 @@ from ai_gateway.auth.api_key import (
     authenticate_api_key,
     get_api_key_principal,
 )
-from ai_gateway.db.models import ApiKey, Model, Provider, User
+from ai_gateway.core.enums import Protocol
+from ai_gateway.db.models import ApiKey, Model, Provider, RequestLog, User
 from ai_gateway.db.session import get_session
 
 
@@ -307,6 +309,37 @@ async def test_deleted_api_key_is_removed_and_cannot_authenticate(
     with pytest.raises(HTTPException) as error:
         await authenticate_api_key(str(created["key"]), session)
     assert getattr(error.value, "detail", {})["code"] == "invalid_api_key"
+
+
+async def test_deleting_api_key_with_history_archives_it_and_hides_it_from_lists(
+    admin_client: AsyncClient,
+    regular_user_record: User,
+    session: AsyncSession,
+) -> None:
+    created = await create_key(admin_client, user_id=regular_user_record.id)
+    request_log = RequestLog(
+        id=str(uuid4()),
+        user_id=regular_user_record.id,
+        api_key_id=int(created["id"]),
+        inbound_protocol=Protocol.OPENAI,
+        transport="http",
+    )
+    session.add(request_log)
+    await session.flush()
+
+    deleted = await admin_client.delete(f"/admin/api-keys/{created['id']}")
+    listing = await admin_client.get("/admin/api-keys")
+
+    assert deleted.status_code == 204
+    assert all(item["id"] != created["id"] for item in listing.json())
+    archived = await session.get(ApiKey, int(created["id"]))
+    assert archived is not None
+    assert archived.is_active is False
+    assert archived.archived_at is not None
+    assert await session.get(RequestLog, request_log.id) is not None
+    with pytest.raises(HTTPException) as inactive:
+        await authenticate_api_key(str(created["key"]), session)
+    assert getattr(inactive.value, "detail", {})["code"] == "invalid_api_key"
 
 
 @pytest.mark.parametrize("state", ["inactive", "expired", "inactive_user"])

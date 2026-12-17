@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ai_gateway.catalog.repository import CatalogRepository, ModelNotFound
 from ai_gateway.core.enums import Protocol, RouteRuntimeState
 from ai_gateway.core.security import decrypt_secret
-from ai_gateway.db.models import ModelRoute, Provider, RequestLog, User
+from ai_gateway.db.models import Model, ModelRoute, Provider, RequestLog, User
 
 
 async def _create_provider(
@@ -790,11 +790,18 @@ async def test_route_deletion_detaches_history_while_provider_and_model_still_co
     route_delete = await admin_client.delete(f"/admin/model-routes/{route.json()['id']}")
 
     assert provider_delete.status_code == 409
-    assert model_delete.status_code == 409
+    assert model_delete.status_code == 204
     assert route_delete.status_code == 204
     await session.refresh(request_log)
     assert request_log.model_route_id is None
+    archived_model = await session.get(Model, int(model["id"]))
+    assert archived_model is not None
+    assert archived_model.archived_at is not None
+    assert archived_model.enabled is False
+    assert archived_model.canonical_name.startswith(f"archived-{model['id']}-")
     assert await session.get(ModelRoute, route.json()["id"]) is None
+    replacement = await _create_model(admin_client)
+    assert replacement["canonical_name"] == model["canonical_name"]
 
 
 async def test_catalog_records_without_history_can_be_deleted(

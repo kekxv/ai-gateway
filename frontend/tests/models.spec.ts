@@ -233,20 +233,15 @@ describe('模型管理', () => {
     wrapper.unmount()
   })
 
-  it('模型删除存在历史时用弹窗询问是否停用', async () => {
+  it('删除有历史的模型时归档并从列表移除', async () => {
     useCatalog()
     vi.spyOn(ElMessageBox, 'confirm').mockResolvedValueOnce({ value: '', action: 'confirm' } as MessageBoxData)
-    server.use(http.delete('/admin/models/1', () => HttpResponse.json({ detail: { code: 'model_has_history', message: 'history' } }, { status: 409 })))
+    server.use(http.delete('/admin/models/1', () => new HttpResponse(null, { status: 204 })))
     const wrapper = mount(ModelsView, { attachTo: document.body })
     await flushPromises()
     await wrapper.get('[data-test="delete-model-1"]').trigger('click')
     await flushPromises()
-    expect(document.body.querySelector('.el-message-box__title')?.textContent).toContain('模型已有请求历史')
-    expect(document.body.querySelector('.el-message-box__content')?.textContent).toContain('改为停用')
-    document.querySelector<HTMLElement>('.el-message-box__btns .el-button:not(.el-button--primary)')?.click()
-    await new Promise((resolve) => window.setTimeout(resolve, 120))
-    await flushPromises()
-    expect(wrapper.get('[data-test="model-status-1"]').text()).toContain('已启用')
+    expect(wrapper.find('[data-test="model-card-1"]').exists()).toBe(false)
     wrapper.unmount()
   })
   it('按模型分类筛选并显示自定义分类，提供独立价格对比入口', async () => {
@@ -1179,25 +1174,14 @@ describe('模型管理', () => {
     wrapper.unmount()
   })
 
-  it('模型有历史记录时保留模型并提供真实的停用 PATCH 操作', async () => {
-    const patchBodies: unknown[] = []
+  it('删除有历史记录的模型时使用归档删除接口', async () => {
+    const deletes: string[] = []
     useCatalog()
     vi.spyOn(ElMessageBox, 'confirm').mockResolvedValueOnce({ value: '', action: 'confirm' } as MessageBoxData)
     server.use(
-      http.delete('/admin/models/1', () =>
-        HttpResponse.json(
-          {
-            detail: {
-              code: 'model_has_history',
-              message: 'Models with request history must be disabled instead of deleted',
-            },
-          },
-          { status: 409 },
-        ),
-      ),
-      http.patch('/admin/models/1', async ({ request }) => {
-        patchBodies.push(await request.json())
-        return HttpResponse.json({ ...modelFixture, enabled: false })
+      http.delete('/admin/models/1', () => {
+        deletes.push('/admin/models/1')
+        return new HttpResponse(null, { status: 204 })
       }),
     )
     const wrapper = mount(ModelsView, { attachTo: document.body })
@@ -1205,13 +1189,8 @@ describe('模型管理', () => {
 
     await wrapper.get('[data-test="delete-model-1"]').trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('GPT 4.1')
-    expect(document.body.querySelector('.el-message-box__title')?.textContent).toContain('模型已有请求历史')
-    document.querySelector<HTMLElement>('.el-message-box__btns .el-button--primary')?.click()
-    await new Promise((resolve) => window.setTimeout(resolve, 120))
-    await flushPromises()
-    expect(patchBodies).toEqual([{ enabled: false }])
-    expect(wrapper.get('[data-test="model-status-1"]').text()).toContain('已停用')
+    expect(deletes).toEqual(['/admin/models/1'])
+    expect(wrapper.find('[data-test="model-card-1"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

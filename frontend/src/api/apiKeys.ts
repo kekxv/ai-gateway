@@ -116,6 +116,10 @@ export async function getOrCreateModelTestApiKey(
   return result
 }
 
+export function forgetModelTestApiKey(userId: number): void {
+  localStorage.removeItem(`${MODEL_TEST_KEY_STORAGE_PREFIX}${String(userId)}`)
+}
+
 export async function updateOwnApiKey(
   apiKeyId: number,
   payload: SelfApiKeyUpdate,

@@ -22,6 +22,7 @@ from ai_gateway.db.models import (
     ApiKeyProvider,
     Model,
     Provider,
+    RequestLog,
     User,
 )
 from ai_gateway.db.session import get_session
@@ -60,6 +61,7 @@ class ApiKeyUpdate(BaseModel):
 
 class ApiKeyResponse(BaseModel):
     id: int
+    archived_at: UtcDatetime | None = None
     user_id: int
     name: str
     key_prefix: str
@@ -131,6 +133,7 @@ async def list_api_keys(
 ) -> list[ApiKeyResponse]:
     query = (
         select(ApiKey)
+        .where(ApiKey.archived_at.is_(None))
         .options(selectinload(ApiKey.provider_links), selectinload(ApiKey.model_links))
         .order_by(ApiKey.id)
     )
@@ -194,7 +197,12 @@ async def update_api_key(
 @router.delete("/{api_key_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_api_key(api_key_id: int, session: Session, _: AdminUser) -> Response:
     api_key = await _get_api_key(session, api_key_id)
-    await session.delete(api_key)
+    has_history = await _api_key_has_history(session, api_key_id)
+    if has_history:
+        api_key.is_active = False
+        api_key.archived_at = datetime.now(UTC).replace(tzinfo=None)
+    else:
+        await session.delete(api_key)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -243,7 +251,7 @@ async def list_own_api_keys(session: Session, user: CurrentUser) -> list[ApiKeyR
     api_keys = (
         await session.scalars(
             select(ApiKey)
-            .where(ApiKey.user_id == user.id)
+            .where(ApiKey.user_id == user.id, ApiKey.archived_at.is_(None))
             .options(selectinload(ApiKey.provider_links), selectinload(ApiKey.model_links))
             .order_by(ApiKey.id)
         )
@@ -316,7 +324,12 @@ async def delete_own_api_key(
     user: CurrentUser,
 ) -> Response:
     api_key = await _get_api_key(session, api_key_id, user_id=user.id)
-    await session.delete(api_key)
+    has_history = await _api_key_has_history(session, api_key_id)
+    if has_history:
+        api_key.is_active = False
+        api_key.archived_at = datetime.now(UTC).replace(tzinfo=None)
+    else:
+        await session.delete(api_key)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -387,7 +400,7 @@ async def _get_api_key(
     user_id: int | None = None,
     for_update: bool = False,
 ) -> ApiKey:
-    query = select(ApiKey).where(ApiKey.id == api_key_id)
+    query = select(ApiKey).where(ApiKey.id == api_key_id, ApiKey.archived_at.is_(None))
     if user_id is not None:
         query = query.where(ApiKey.user_id == user_id)
     query = query.options(selectinload(ApiKey.provider_links), selectinload(ApiKey.model_links))
@@ -397,6 +410,13 @@ async def _get_api_key(
     if api_key is None:
         _raise_api_key_not_found()
     return api_key
+
+
+async def _api_key_has_history(session: AsyncSession, api_key_id: int) -> bool:
+    request_id = await session.scalar(
+        select(RequestLog.id).where(RequestLog.api_key_id == api_key_id).limit(1)
+    )
+    return request_id is not None
 
 
 async def _validate_owner(session: AsyncSession, user_id: int) -> None:
@@ -413,7 +433,11 @@ async def _validate_relation_ids(
     existing_provider_ids = set(
         await session.scalars(select(Provider.id).where(Provider.id.in_(provider_ids)))
     )
-    existing_model_ids = set(await session.scalars(select(Model.id).where(Model.id.in_(model_ids))))
+    existing_model_ids = set(
+        await session.scalars(
+            select(Model.id).where(Model.id.in_(model_ids), Model.archived_at.is_(None))
+        )
+    )
     if existing_provider_ids != provider_ids or existing_model_ids != model_ids:
         raise_auth_error(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -425,7 +449,11 @@ async def _validate_relation_ids(
 async def _validate_self_model_ids(session: AsyncSession, model_ids: set[int]) -> None:
     existing_model_ids = set(
         await session.scalars(
-            select(Model.id).where(Model.id.in_(model_ids), Model.enabled.is_(True))
+            select(Model.id).where(
+                Model.id.in_(model_ids),
+                Model.enabled.is_(True),
+                Model.archived_at.is_(None),
+            )
         )
     )
     if existing_model_ids != model_ids:

@@ -1,9 +1,13 @@
 from decimal import Decimal
+from uuid import uuid4
 
+import pytest
+from fastapi.exceptions import HTTPException
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ai_gateway.auth.api_key import authenticate_api_key
 from ai_gateway.core.enums import Protocol
 from ai_gateway.db.models import (
     ApiKey,
@@ -12,6 +16,7 @@ from ai_gateway.db.models import (
     ModelRoute,
     Provider,
     ProviderProtocol,
+    RequestLog,
     User,
 )
 
@@ -166,6 +171,38 @@ async def test_regular_user_updates_rotates_and_deletes_owned_api_key(
     assert rotated.json()["key"].startswith("sk-gw-")
     assert deleted.status_code == 204
     assert [(item["id"], item["is_active"]) for item in listing.json()] == [(key_id, False)]
+
+
+async def test_regular_user_deleting_api_key_with_history_archives_it(
+    non_admin_client: AsyncClient,
+    regular_user_record: User,
+    session: AsyncSession,
+) -> None:
+    created = await non_admin_client.post("/user/api-keys", json={"name": "audited"})
+    key_id = int(created.json()["id"])
+    request_log = RequestLog(
+        id=str(uuid4()),
+        user_id=regular_user_record.id,
+        api_key_id=key_id,
+        inbound_protocol=Protocol.OPENAI,
+        transport="http",
+    )
+    session.add(request_log)
+    await session.flush()
+
+    deleted = await non_admin_client.delete(f"/user/api-keys/{key_id}")
+    listing = await non_admin_client.get("/user/api-keys")
+
+    assert deleted.status_code == 204
+    assert all(item["id"] != key_id for item in listing.json())
+    archived = await session.get(ApiKey, key_id)
+    assert archived is not None
+    assert archived.is_active is False
+    assert archived.archived_at is not None
+    assert await session.get(RequestLog, request_log.id) is not None
+    with pytest.raises(HTTPException) as inactive:
+        await authenticate_api_key(str(created.json()["key"]), session)
+    assert getattr(inactive.value, "detail", {})["code"] == "invalid_api_key"
 
 
 async def test_regular_user_cannot_discover_or_mutate_another_users_api_key(

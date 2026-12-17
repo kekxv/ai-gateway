@@ -347,6 +347,7 @@ class Model(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
 
     routes: Mapped[list[ModelRoute]] = relationship(
         back_populates="model",

@@ -675,6 +675,7 @@ export interface ModelUpdate {
 
 export interface ModelResponse {
   id: number
+  archived_at?: string | null
   canonical_name: string
   display_name: string
   category?: string
@@ -772,6 +773,7 @@ export interface SelfApiKeyUpdate {
 
 export interface ApiKeyResponse {
   id: number
+  archived_at?: string | null
   user_id: number
   name: string
   key_prefix: string

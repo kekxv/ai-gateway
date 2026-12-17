@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ElButton, ElDialog, ElInput } from 'element-plus'
-import { getOrCreateModelTestApiKey } from '@/api/apiKeys'
+import { forgetModelTestApiKey, getOrCreateModelTestApiKey } from '@/api/apiKeys'
 import 'element-plus/theme-chalk/el-button.css'
 import 'element-plus/theme-chalk/el-dialog.css'
 import 'element-plus/theme-chalk/el-input.css'
@@ -78,6 +78,7 @@ async function test(): Promise<void> {
     })
     if (!response.ok) {
       const body: unknown = await response.json().catch(() => null)
+      if (response.status === 401 || response.status === 403) forgetModelTestApiKey(props.userId)
       result.value = { success: false, message: `请求失败：${errorMessage(body) ?? `HTTP ${String(response.status)}`}` }
       return
     }
