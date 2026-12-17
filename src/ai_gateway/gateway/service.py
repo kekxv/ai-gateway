@@ -912,7 +912,6 @@ class GatewayService:
                     prepared, attempt.route
                 ),
                 initial_input_tokens=estimated_input_tokens,
-                audit_body_limit_bytes=self._settings.audit_body_limit_bytes,
                 started_at=started_at,
             )
             iterator = stream_gateway_response(context, attempt.response)

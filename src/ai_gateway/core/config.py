@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     route_affinity_ttl_seconds: int = Field(default=3 * 60 * 60, ge=60)
     model_sync_interval_seconds: int = Field(default=3600, ge=1)
     balance_sync_interval_seconds: int = Field(default=3600, ge=1)
+    # Retained so existing deployments can keep their environment setting; audit details are full.
     audit_body_limit_bytes: int = 1_048_576
     billing_default_max_output_tokens: int = Field(default=4096, ge=1)
     billing_recovery_interval_seconds: int = Field(default=60, ge=1)

@@ -14,18 +14,14 @@ def gzip_json(
     *,
     limit_bytes: int | None = None,
 ) -> bytes:
-    """Serialize canonical JSON and return deterministic level-six GZIP bytes."""
+    """Serialize the complete canonical JSON as deterministic level-six GZIP bytes.
+
+    ``limit_bytes`` remains accepted for compatibility with older callers, but
+    audit details are no longer truncated before storage.
+    """
 
     payload = orjson.dumps(value, option=orjson.OPT_SORT_KEYS)
-    limit = DEFAULT_AUDIT_BODY_LIMIT_BYTES if limit_bytes is None else limit_bytes
-    if limit < 1:
-        raise ValueError("limit_bytes must be positive")
-    if len(payload) > limit:
-        detail = payload[:limit].decode("utf-8", errors="ignore")
-        payload = orjson.dumps(
-            {"detail": detail, "truncated": True},
-            option=orjson.OPT_SORT_KEYS,
-        )
+    del limit_bytes
     return gzip.compress(payload, compresslevel=6, mtime=0)
 
 

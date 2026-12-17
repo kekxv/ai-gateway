@@ -146,6 +146,7 @@ class GatewayContext:
     openai_operation: str = "chat_completions"
     native_openai_passthrough: bool = False
     initial_input_tokens: int | None = None
+    # Legacy compatibility field; complete response bodies are captured for audit.
     audit_body_limit_bytes: int = 1_048_576
     started_at: float = field(default_factory=monotonic)
     observed_usage: CanonicalUsage | None = None
@@ -160,11 +161,16 @@ class GatewayContext:
     tool_risk: ToolRiskCollector = field(default_factory=ToolRiskCollector, init=False)
     _risk_decoder: SSEDecoder = field(default_factory=SSEDecoder, init=False, repr=False)
     _risk_decoder_failed: bool = field(default=False, init=False)
-    _audit_preview: bytearray = field(default_factory=bytearray, init=False, repr=False)
+    _audit_body: bytearray = field(default_factory=bytearray, init=False, repr=False)
+
+    @property
+    def audit_body(self) -> bytes:
+        return bytes(self._audit_body)
 
     @property
     def audit_preview(self) -> bytes:
-        return bytes(self._audit_preview)
+        """Compatibility alias for the complete audit response body."""
+        return self.audit_body
 
     @property
     def estimated_output_tokens(self) -> int:
@@ -385,9 +391,7 @@ class GatewayContext:
             except (ValueError, UnicodeDecodeError):
                 self.tool_risk.incomplete = True
                 self._risk_decoder_failed = True
-        remaining = self.audit_body_limit_bytes - len(self._audit_preview)
-        if remaining > 0:
-            self._audit_preview.extend(chunk[:remaining])
+        self._audit_body.extend(chunk)
 
 
 async def stream_gateway_response(

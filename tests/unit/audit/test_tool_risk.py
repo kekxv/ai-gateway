@@ -197,14 +197,14 @@ def test_protocols_and_split_tool_arguments(protocol):
     assert collector.summary()["level"] == "high"
 
 
-def test_sse_scans_beyond_audit_preview_limit_and_handles_byte_fragments():
+def test_sse_scans_full_audit_body_and_handles_byte_fragments():
     context = GatewayContext(
         source_protocol=Protocol.OPENAI, target_protocol=Protocol.OPENAI, audit_body_limit_bytes=8
     )
     payload = b"data: " + orjson.dumps(call("shell", {"cmd": "rm -rf /"})) + b"\n\n"
     for byte in payload:
         context.record_output(bytes([byte]))
-    assert len(context.audit_preview) == 8
+    assert context.audit_preview == payload
     assert context.tool_risk.summary()["level"] == "critical"
 
 

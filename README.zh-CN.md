@@ -282,7 +282,7 @@ Node.js 或 npm。镜像默认使用生产模式，因此启动时必须提供�
 | `GATEWAY_BOOTSTRAP_ADMIN_TOTP_SECRET` | 可选、至少 160 bit 的首次初始化 Base32 TOTP 密钥；成功后应删除 |
 | `GATEWAY_HTTP_PROXY`、`GATEWAY_HTTPS_PROXY` | 可选的提供商出站代理 |
 | `GATEWAY_NO_PROXY` | 逗号分隔的主机、后缀、端口、IP、CIDR 或 `*` 绕过规则 |
-| `GATEWAY_AUDIT_BODY_LIMIT_BYTES` | 审计详情保留的请求/响应正文大小上限 |
+| `GATEWAY_AUDIT_BODY_LIMIT_BYTES` | 兼容旧配置的弃用项；请求和响应审计详情会完整保存 |
 | `GATEWAY_BILLING_DEFAULT_MAX_OUTPUT_TOKENS` | 请求未指定输出上限时的预留回退值 |
 
 管理员还可为单个供应商选择继承全局代理、强制直连或供应商专用 HTTP(S) 代理。专用代理支持帐号密码和自定义鉴权请求头；自定义请求头暂不支持 WebSocket CONNECT。详细规则见 [供应商管理](docs/admin/providers.md)。

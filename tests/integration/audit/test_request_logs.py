@@ -743,8 +743,12 @@ async def test_custom_app_binds_module_audit_lifecycle_to_its_own_configuration(
         assert stored_detail is not None
         assert stored_detail.request_detail_gzip is not None
         assert stored_detail.response_detail_gzip is not None
-        assert gunzip_json(stored_detail.request_detail_gzip)["truncated"] is True
-        assert gunzip_json(stored_detail.response_detail_gzip)["truncated"] is True
+        assert gunzip_json(stored_detail.request_detail_gzip)["body"] == {
+            "message": "request body large enough to exceed the custom app limit"
+        }
+        assert gunzip_json(stored_detail.response_detail_gzip)["body"] == {
+            "message": "response body large enough to exceed the custom app limit"
+        }
         assert await check_session.get(RequestLog, str(outside_request_id)) is None
         await check_session.execute(delete(RequestLog).where(RequestLog.id == request_id))
         await check_session.execute(delete(Account).where(Account.user_id == user_id))

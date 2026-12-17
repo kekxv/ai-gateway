@@ -466,7 +466,7 @@ async def test_all_nine_stream_pairs_convert_incrementally(
 
     assert context.observed_usage == CanonicalUsage(2, 3)
     assert context.first_token_ms is not None
-    assert len(context.audit_preview) <= 256
+    assert context.audit_preview == output
     assert stream.closed
 
 
@@ -577,7 +577,7 @@ async def test_cross_protocol_eof_synthesizes_done_after_semantic_finish(
     assert sum(event.type == "done" for event in events) == 1
 
 
-async def test_large_stream_retains_only_bounded_preview_and_incremental_count() -> None:
+async def test_large_stream_retains_complete_body_and_incremental_count() -> None:
     frame = _sse({"model": "m", "choices": [{"index": 0, "delta": {"content": "abcdefgh"}}]})
     response = httpx.Response(
         200,
@@ -593,7 +593,7 @@ async def test_large_stream_retains_only_bounded_preview_and_incremental_count()
     async for _ in stream_gateway_response(context, response):
         pass
 
-    assert len(context.audit_preview) == 64
+    assert context.audit_preview == (frame * 10_000) + b"data: [DONE]\n\n"
     assert context.estimated_output_tokens > 0
     assert not hasattr(context, "_response_content")
 

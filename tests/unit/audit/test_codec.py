@@ -18,15 +18,12 @@ def test_gzip_json_is_canonical_deterministic_and_round_trips() -> None:
     assert left_encoded[4:8] == b"\x00\x00\x00\x00"
 
 
-def test_gzip_json_truncates_on_a_valid_utf8_boundary_with_metadata() -> None:
+def test_gzip_json_preserves_complete_payload_even_with_legacy_limit_argument() -> None:
     value = {"message": "🙂" * 40, "password": "already-redacted-before-codec"}
 
     decoded = gunzip_json(gzip_json(value, limit_bytes=37))
 
-    assert decoded["truncated"] is True
-    assert isinstance(decoded["detail"], str)
-    assert len(decoded["detail"].encode("utf-8")) <= 37
-    decoded["detail"].encode("utf-8").decode("utf-8")
+    assert decoded == value
 
 
 def test_repetitive_payload_compresses_smaller_than_canonical_json() -> None:

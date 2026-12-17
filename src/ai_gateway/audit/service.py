@@ -113,10 +113,9 @@ class AuditService:
         body_limit_bytes: int = DEFAULT_AUDIT_BODY_LIMIT_BYTES,
         clock: Clock = _utcnow,
     ) -> None:
-        if body_limit_bytes < 1:
-            raise ValueError("body_limit_bytes must be positive")
         self._session_factory = session_factory
-        self._body_limit_bytes = body_limit_bytes
+        # Keep accepting the legacy setting while storing complete details.
+        del body_limit_bytes
         self._clock = clock
 
     async def start_request(
@@ -137,7 +136,7 @@ class AuditService:
                 else None
             )
             detail = _detail(headers=context.headers, body=body, metadata=context.metadata)
-            request_detail_gzip = gzip_json(detail, limit_bytes=self._body_limit_bytes)
+            request_detail_gzip = gzip_json(detail)
             now = self._clock()
             async with self._session_factory() as session:
                 session.add(
@@ -281,7 +280,6 @@ class AuditService:
             if headers or body is not None or response_metadata:
                 response_detail_gzip = gzip_json(
                     _response_detail(headers=headers, body=body, metadata=response_metadata),
-                    limit_bytes=self._body_limit_bytes,
                 )
             async with self._session_factory() as session:
                 existing_risk = await session.scalar(
@@ -369,7 +367,7 @@ def _response_detail(
     body: Any | None,
     metadata: Mapping[str, Any],
 ) -> dict[str, Any]:
-    # Response bodies are decoded, converted, redacted, or truncated before
+    # Response bodies are decoded, converted, or redacted before
     # storage; upstream wire encoding and lengths no longer describe them.
     normalized_headers = {
         name: value
