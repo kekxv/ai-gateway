@@ -52,6 +52,7 @@ import ViewStyleToggle from '@/components/common/ViewStyleToggle.vue'
 import ModelFormDrawer from '@/components/models/ModelFormDrawer.vue'
 import RouteFormDrawer from '@/components/models/RouteFormDrawer.vue'
 import ModelCard from '@/components/models/ModelCard.vue'
+import ModelTestDialog from '@/components/common/ModelTestDialog.vue'
 import { isDeprecatedModelName } from '@/data/provider-model-price-presets'
 import { useAuthStore } from '@/stores/auth'
 
@@ -87,6 +88,8 @@ const routeDrawerOpen = ref(false)
 const editingModel = ref<ModelResponse | null>(null)
 const editingRoute = ref<ModelRouteResponse | null>(null)
 const routeDrawerModelId = ref<number | null>(null)
+const testDialogOpen = ref(false)
+const testModelName = ref('')
 const modelSubmitting = ref(false)
 const routeSubmitting = ref(false)
 const providerModels = ref<ProviderModel[]>([])
@@ -356,6 +359,12 @@ function openEditModel(model: ModelResponse): void {
   modelDrawerSession += 1
   editingModel.value = model
   modelDrawerOpen.value = true
+}
+
+function openModelTest(model: ModelResponse): void {
+  if (!model.enabled || controlsLocked.value) return
+  testModelName.value = model.canonical_name
+  testDialogOpen.value = true
 }
 
 function setModelDrawerOpen(open: boolean): void {
@@ -895,6 +904,7 @@ onBeforeUnmount(() => {
               @delete="removeModel"
               @disable="disableModel"
               @toggle="toggleModel"
+              @test="openModelTest"
               @edit-route="openEditRoute"
               @delete-route="removeRoute"
               @disable-route="disableRoute"
@@ -929,6 +939,7 @@ onBeforeUnmount(() => {
               @delete="removeModel"
               @disable="disableModel"
               @toggle="toggleModel"
+              @test="openModelTest"
               @edit-route="openEditRoute"
               @delete-route="removeRoute"
               @disable-route="disableRoute"
@@ -963,6 +974,7 @@ onBeforeUnmount(() => {
               @delete="removeModel"
               @disable="disableModel"
               @toggle="toggleModel"
+              @test="openModelTest"
               @edit-route="openEditRoute"
               @delete-route="removeRoute"
               @disable-route="disableRoute"
@@ -997,6 +1009,7 @@ onBeforeUnmount(() => {
               @delete="removeModel"
               @disable="disableModel"
               @toggle="toggleModel"
+              @test="openModelTest"
               @edit-route="openEditRoute"
               @delete-route="removeRoute"
               @disable-route="disableRoute"
@@ -1043,6 +1056,11 @@ onBeforeUnmount(() => {
       :submitting="routeSubmitting"
       @update:model-value="setRouteDrawerOpen"
       @submit="saveRoute"
+    />
+    <ModelTestDialog
+      v-if="auth.isAdmin"
+      v-model="testDialogOpen"
+      :model-name="testModelName"
     />
   </div>
 </template>

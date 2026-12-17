@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Edit, Delete, Plus, CopyDocument, Check, SwitchButton } from '@element-plus/icons-vue'
+import { Edit, Delete, Plus, CopyDocument, Check, SwitchButton, ChatDotRound } from '@element-plus/icons-vue'
 import { ElButton, ElIcon, ElTag } from 'element-plus'
 import type {
   ModelResponse,
@@ -32,6 +32,7 @@ const emit = defineEmits<{
   delete: [model: ModelResponse]
   disable: [modelId: number]
   toggle: [model: ModelResponse]
+  test: [model: ModelResponse]
   editRoute: [route: ModelRouteResponse]
   deleteRoute: [route: ModelRouteResponse]
   disableRoute: [routeId: number, modelId: number]
@@ -221,6 +222,16 @@ async function copyToClipboard(text: string, field: string): Promise<void> {
       </div>
     </div>
     <div v-if="readonly !== true" class="card-actions">
+      <ElButton
+        :data-test="`test-model-${String(model.id)}`"
+        size="small"
+        plain
+        :disabled="loading === true || !model.enabled"
+        @click="emit('test', model)"
+      >
+        <ElIcon><ChatDotRound /></ElIcon>
+        测试
+      </ElButton>
       <ElButton
         :data-test="`toggle-model-${String(model.id)}`"
         size="small"

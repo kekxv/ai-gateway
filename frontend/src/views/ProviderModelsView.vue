@@ -18,6 +18,7 @@ import type { AdditionalModelRate, ModelType, ProviderModel, ProviderModelCreate
 import PageHeader from '@/components/common/PageHeader.vue'
 import PricePresetSelect from '@/components/models/PricePresetSelect.vue'
 import ViewStyleToggle from '@/components/common/ViewStyleToggle.vue'
+import ModelTestDialog from '@/components/common/ModelTestDialog.vue'
 import { multiplyDecimals } from '@/utils/decimal'
 import { isDeprecatedModelName, PROVIDER_MODEL_PRICE_PRESETS, PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT, type ProviderModelPricePreset } from '@/data/provider-model-price-presets'
 
@@ -33,6 +34,8 @@ const associating = ref<number | null>(null)
 const publicCreating = ref<number | null>(null)
 const publicFormOpen = ref(false)
 const publicTarget = ref<ProviderModel | null>(null)
+const testDialogOpen = ref(false)
+const testModelName = ref('')
 const publicDraft = ref({ canonical_name: '', display_name: '', input_price_per_million: '0', output_price_per_million: '0', category: 'custom', model_type: 'text' as const })
 const loading = ref(true)
 const error = ref('')
@@ -356,6 +359,13 @@ function linkedModels(id: number): string[] {
   return routes.value.filter(item => item.provider_model_id === id)
     .map(item => publicNamesById.value.get(item.model_id) ?? `模型 ${String(item.model_id)}`)
 }
+function openModelTest(model: ProviderModel): void {
+  if (saving.value || quickPricing.value !== null || reasoningUpdating.value !== null) return
+  const linkedRoute = routes.value.find(item => item.provider_model_id === model.id)
+  const linked = linkedRoute === undefined ? undefined : publicModels.value.find(item => item.id === linkedRoute.model_id)
+  testModelName.value = linked?.canonical_name ?? model.upstream_name
+  testDialogOpen.value = true
+}
 async function associate(id: number): Promise<void> {
   const modelId = selectedPublicModels.value[id]
   if (modelId == null || associating.value !== null) return
@@ -409,7 +419,7 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
           <td><ElTag size="small" :type="row.pricing_unit === 'points' ? 'warning' : 'info'">{{ row.pricing_unit === 'points' ? '积分' : '价格' }}</ElTag></td>
           <td class="numeric">{{ effectivePrice(row.input_price_per_million, row.pricing_multiplier) }}</td><td class="numeric">{{ effectivePrice(row.output_price_per_million, row.pricing_multiplier) }}</td>
           <td><div :data-test="`linked-public-models-${row.id}`" class="linked-list">{{ linkedModels(row.id).join('、') || '未关联公共模型' }}</div><div class="association"><select v-model.number="selectedPublicModels[row.id]" aria-label="选择对外模型"><option :value="null">选择已有模型</option><option v-for="model in publicModels" :key="model.id" :value="model.id">{{ model.display_name }}</option></select><ElButton size="small" :disabled="selectedPublicModels[row.id] == null || associating !== null" :loading="associating === row.id" @click="associate(row.id)">关联</ElButton></div></td>
-          <td><div class="row-actions"><ElButton v-if="findPricePreset(row.upstream_name)" size="small" :loading="quickPricing === row.id" :disabled="quickPricing !== null || reasoningUpdating !== null || saving" :data-test="`quick-match-provider-price-${row.id}`" @click="quickMatchPrice(row)">匹配价格</ElButton><ElButton size="small" :data-test="`edit-provider-model-${row.id}`" :disabled="saving || quickPricing !== null || reasoningUpdating !== null" @click="editRow(row)"><ElIcon><Setting /></ElIcon>配置</ElButton><ElButton size="small" type="primary" plain :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row)">创建关联</ElButton></div></td>
+          <td><div class="row-actions"><ElButton size="small" plain :data-test="`test-provider-model-${row.id}`" :disabled="saving || quickPricing !== null || reasoningUpdating !== null" @click="openModelTest(row)">测试</ElButton><ElButton v-if="findPricePreset(row.upstream_name)" size="small" :loading="quickPricing === row.id" :disabled="quickPricing !== null || reasoningUpdating !== null || saving" :data-test="`quick-match-provider-price-${row.id}`" @click="quickMatchPrice(row)">匹配价格</ElButton><ElButton size="small" :data-test="`edit-provider-model-${row.id}`" :disabled="saving || quickPricing !== null || reasoningUpdating !== null" @click="editRow(row)"><ElIcon><Setting /></ElIcon>配置</ElButton><ElButton size="small" type="primary" plain :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row)">创建关联</ElButton></div></td>
         </tr><tr class="model-detail-row"><td colspan="6"><div class="model-detail-content">
           <div class="model-detail-types"><span class="detail-label">模型类型</span><ElTag v-for="type in row.model_types ?? []" :key="type" size="small" effect="plain">{{ typeLabel(type) }}</ElTag><span v-if="!row.model_types?.length" class="detail-muted">未配置</span></div>
           <div class="model-detail-meta"><span>上下文 <b>{{ tokens(row.pi_context_window) }}</b></span><span>最大输出 <b>{{ tokens(row.pi_max_tokens) }}</b></span><span>推理 <b>{{ reasoning(row.pi_reasoning) }}</b><ElButton link size="small" :loading="reasoningUpdating === row.id" :disabled="reasoningUpdating !== null || quickPricing !== null || saving" :data-test="`toggle-provider-reasoning-${row.id}`" @click="toggleReasoning(row)">{{ row.pi_reasoning === true ? '关闭' : '开启' }}推理</ElButton></span></div>
@@ -440,7 +450,7 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
           <div :data-test="`linked-public-models-${row.id}`" class="linked-tags"><span v-for="(linked, index) in linkedModels(row.id)" :key="index" :title="linked">{{ linked }}</span><small v-if="!linkedModels(row.id).length">暂无关联，可选择已有模型</small></div>
           <div class="association"><select v-model.number="selectedPublicModels[row.id]" aria-label="选择对外模型"><option :value="null">选择已有公共模型</option><option v-for="model in publicModels" :key="model.id" :value="model.id">{{ model.display_name }}</option></select><ElButton size="small" :disabled="selectedPublicModels[row.id] == null || associating !== null" :loading="associating === row.id" @click="associate(row.id)">关联</ElButton></div>
         </div>
-        <div class="row-actions card-footer"><ElButton v-if="findPricePreset(row.upstream_name)" size="small" :loading="quickPricing === row.id" :disabled="quickPricing !== null || reasoningUpdating !== null || saving" :data-test="`quick-match-provider-price-${row.id}`" @click="quickMatchPrice(row)">快速匹配价格</ElButton><ElButton size="small" :data-test="`edit-provider-model-${row.id}`" :disabled="saving || quickPricing !== null || reasoningUpdating !== null" @click="editRow(row)"><ElIcon><Setting /></ElIcon>快速配置</ElButton><ElButton size="small" type="primary" plain :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row)">创建公共模型并关联</ElButton></div>
+        <div class="row-actions card-footer"><ElButton size="small" plain :data-test="`test-provider-model-${row.id}`" :disabled="saving || quickPricing !== null || reasoningUpdating !== null" @click="openModelTest(row)">测试</ElButton><ElButton v-if="findPricePreset(row.upstream_name)" size="small" :loading="quickPricing === row.id" :disabled="quickPricing !== null || reasoningUpdating !== null || saving" :data-test="`quick-match-provider-price-${row.id}`" @click="quickMatchPrice(row)">快速匹配价格</ElButton><ElButton size="small" :data-test="`edit-provider-model-${row.id}`" :disabled="saving || quickPricing !== null || reasoningUpdating !== null" @click="editRow(row)"><ElIcon><Setting /></ElIcon>快速配置</ElButton><ElButton size="small" type="primary" plain :data-test="`create-public-model-${row.id}`" :disabled="saving || publicCreating !== null" @click="openPublicCreate(row)">创建公共模型并关联</ElButton></div>
       </article>
     </div>
     <ElDialog v-model="formOpen" class="provider-model-config-dialog" :title="editing === null ? '添加供应商模型' : '配置供应商模型'" width="min(94vw, 60rem)" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" :teleported="false" destroy-on-close data-test="internal-model-dialog" @close="error = ''">
@@ -479,6 +489,7 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
         <div class="dialog-footer"><ElButton :disabled="publicCreating !== null" @click="publicFormOpen = false">取消</ElButton><ElButton native-type="submit" type="primary" :loading="publicCreating !== null" data-test="save-public-model">创建并关联</ElButton></div>
       </form>
     </ElDialog>
+    <ModelTestDialog v-model="testDialogOpen" :model-name="testModelName" />
   </div>
 </template>
 
