@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ElButton, ElDialog, ElInput } from 'element-plus'
-import { createOwnApiKey, deleteOwnApiKey } from '@/api/apiKeys'
+import { createOwnApiKey, updateOwnApiKey } from '@/api/apiKeys'
 import 'element-plus/theme-chalk/el-button.css'
 import 'element-plus/theme-chalk/el-dialog.css'
 import 'element-plus/theme-chalk/el-input.css'
@@ -133,12 +133,12 @@ async function test(): Promise<void> {
   } finally {
     if (temporaryKeyId !== undefined) {
       try {
-        await deleteOwnApiKey(temporaryKeyId)
+        await updateOwnApiKey(temporaryKeyId, { is_active: false })
       } catch {
         const currentResult = result.value
         result.value = {
           success: currentResult?.success ?? false,
-          message: `${currentResult?.message ?? '请求已取消'}\n\n测试密钥清理失败；密钥将在 10 分钟后自动过期。`,
+          message: `${currentResult?.message ?? '请求已取消'}\n\n测试密钥未能自动禁用；密钥将在 10 分钟后自动过期。`,
         }
       }
     }
@@ -161,7 +161,7 @@ async function test(): Promise<void> {
     @update:model-value="value => emit('update:modelValue', value)"
   >
     <div class="model-test-form">
-      <p class="model-test-hint">将使用当前登录账号临时创建一个仅限此模型的测试密钥，测试结束后自动删除。</p>
+      <p class="model-test-hint">将使用当前登录账号创建一个仅限此模型的测试密钥。请求完成后密钥会自动禁用并保留，方便在请求日志中追踪；密钥将在 10 分钟后过期。</p>
       <ElInput v-model="message" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="输入测试消息" data-test="model-test-message" />
       <div v-if="result" class="model-test-result" :class="result.success ? 'success' : 'error'" data-test="model-test-result">
         <strong>{{ result.success ? '✓ 成功' : '✗ 失败' }}</strong>

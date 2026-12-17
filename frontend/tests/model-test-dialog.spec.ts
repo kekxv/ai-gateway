@@ -15,7 +15,7 @@ afterEach(() => {
 })
 
 describe('ModelTestDialog', () => {
-  it('creates a model-scoped temporary key, tests Responses, and deletes the key', async () => {
+  it('creates a model-scoped key, tests Responses, then disables the key', async () => {
     const calls: string[] = []
     server.use(
       http.post('/user/api-keys', async ({ request }) => {
@@ -47,9 +47,10 @@ describe('ModelTestDialog', () => {
           { headers: { 'content-type': 'text/event-stream' } },
         )
       }),
-      http.delete('/user/api-keys/91', () => {
-        calls.push('delete')
-        return new HttpResponse(null, { status: 204 })
+      http.patch('/user/api-keys/91', async ({ request }) => {
+        calls.push('disable')
+        expect(await request.json()).toEqual({ is_active: false })
+        return HttpResponse.json({ id: 91, is_active: false })
       }),
     )
 
@@ -62,7 +63,7 @@ describe('ModelTestDialog', () => {
     await wrapper.get('[data-test="model-test-submit"]').trigger('click')
     await flushPromises()
 
-    expect(calls).toEqual(['create', 'request', 'delete'])
+    expect(calls).toEqual(['create', 'request', 'disable'])
     expect(wrapper.get('[data-test="model-test-result"]').text()).toContain('hello')
     expect(wrapper.find('[data-test="model-test-api-key"]').exists()).toBe(false)
     wrapper.unmount()
