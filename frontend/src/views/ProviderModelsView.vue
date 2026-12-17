@@ -36,6 +36,7 @@ const publicFormOpen = ref(false)
 const publicTarget = ref<ProviderModel | null>(null)
 const testDialogOpen = ref(false)
 const testModelName = ref('')
+const testModelId = ref<number | null>(null)
 const publicDraft = ref({ canonical_name: '', display_name: '', input_price_per_million: '0', output_price_per_million: '0', category: 'custom', model_type: 'text' as const })
 const loading = ref(true)
 const error = ref('')
@@ -364,6 +365,7 @@ function openModelTest(model: ProviderModel): void {
   const linkedRoute = routes.value.find(item => item.provider_model_id === model.id)
   const linked = linkedRoute === undefined ? undefined : publicModels.value.find(item => item.id === linkedRoute.model_id)
   testModelName.value = linked?.canonical_name ?? model.upstream_name
+  testModelId.value = linked?.id ?? null
   testDialogOpen.value = true
 }
 async function associate(id: number): Promise<void> {
@@ -489,7 +491,7 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
         <div class="dialog-footer"><ElButton :disabled="publicCreating !== null" @click="publicFormOpen = false">取消</ElButton><ElButton native-type="submit" type="primary" :loading="publicCreating !== null" data-test="save-public-model">创建并关联</ElButton></div>
       </form>
     </ElDialog>
-    <ModelTestDialog v-model="testDialogOpen" :model-name="testModelName" />
+    <ModelTestDialog v-model="testDialogOpen" :model-name="testModelName" :model-id="testModelId" />
   </div>
 </template>
 

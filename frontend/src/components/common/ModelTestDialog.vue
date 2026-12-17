@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ElButton, ElDialog, ElInput } from 'element-plus'
+import { createOwnApiKey, deleteOwnApiKey } from '@/api/apiKeys'
 import 'element-plus/theme-chalk/el-button.css'
 import 'element-plus/theme-chalk/el-dialog.css'
 import 'element-plus/theme-chalk/el-input.css'
@@ -8,12 +9,12 @@ import 'element-plus/theme-chalk/el-input.css'
 const props = defineProps<{
   modelValue: boolean
   modelName: string
+  modelId?: number | null
   title?: string
 }>()
 
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 
-const apiKey = ref('')
 const message = ref('你好，请用一句话介绍自己。')
 const loading = ref(false)
 const result = ref<{ success: boolean; message: string } | null>(null)
@@ -24,7 +25,6 @@ watch(() => props.modelValue, open => {
   if (open) result.value = null
   else {
     controller?.abort()
-    apiKey.value = ''
     loading.value = false
   }
 })
@@ -41,6 +41,9 @@ function errorMessage(value: unknown): string | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   const body = value as Record<string, unknown>
   if (typeof body.detail === 'string') return body.detail
+  if (typeof body.detail === 'object' && body.detail !== null && typeof (body.detail as Record<string, unknown>).message === 'string') {
+    return (body.detail as Record<string, unknown>).message as string
+  }
   if (typeof body.error === 'object' && body.error !== null && typeof (body.error as Record<string, unknown>).message === 'string') {
     return (body.error as Record<string, unknown>).message as string
   }
@@ -48,20 +51,32 @@ function errorMessage(value: unknown): string | undefined {
 }
 
 async function test(): Promise<void> {
-  const key = apiKey.value.trim()
   const text = message.value.trim()
-  if (!key) { result.value = { success: false, message: '请输入 API 密钥' }; return }
   if (!text) { result.value = { success: false, message: '请输入测试消息' }; return }
+  if (props.modelId == null) { result.value = { success: false, message: '该供应商模型尚未关联公共模型，无法通过网关测试' }; return }
 
   controller?.abort()
   controller = new AbortController()
+  const activeController = controller
   loading.value = true
   result.value = null
   let output = ''
+  let temporaryKeyId: number | undefined
+  let temporaryKey = ''
   try {
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString()
+    const created = await createOwnApiKey({
+      name: `模型测试 ${props.modelName.slice(0, 220)}`,
+      scope: 'models',
+      model_ids: [props.modelId],
+      expires_at: expiresAt,
+    }, activeController.signal)
+    temporaryKeyId = created.id
+    temporaryKey = created.key
+
     const response = await fetch('/v1/responses', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${temporaryKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: props.modelName,
         input: text,
@@ -114,10 +129,21 @@ async function test(): Promise<void> {
     if (!output) result.value = { success: false, message: '未收到响应内容' }
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') return
-    result.value = { success: false, message: `网络错误：${error instanceof Error ? error.message : '未知错误'}` }
+    result.value = { success: false, message: error instanceof Error ? error.message : '创建测试密钥或发送请求失败' }
   } finally {
+    if (temporaryKeyId !== undefined) {
+      try {
+        await deleteOwnApiKey(temporaryKeyId)
+      } catch {
+        const currentResult = result.value
+        result.value = {
+          success: currentResult?.success ?? false,
+          message: `${currentResult?.message ?? '请求已取消'}\n\n测试密钥清理失败；密钥将在 10 分钟后自动过期。`,
+        }
+      }
+    }
     loading.value = false
-    controller = null
+    if (controller === activeController) controller = null
   }
 }
 </script>
@@ -135,9 +161,7 @@ async function test(): Promise<void> {
     @update:model-value="value => emit('update:modelValue', value)"
   >
     <div class="model-test-form">
-      <ElInput v-model="apiKey" type="password" show-password clearable placeholder="sk-gw-..." data-test="model-test-api-key">
-        <template #prepend>API 密钥</template>
-      </ElInput>
+      <p class="model-test-hint">将使用当前登录账号临时创建一个仅限此模型的测试密钥，测试结束后自动删除。</p>
       <ElInput v-model="message" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="输入测试消息" data-test="model-test-message" />
       <div v-if="result" class="model-test-result" :class="result.success ? 'success' : 'error'" data-test="model-test-result">
         <strong>{{ result.success ? '✓ 成功' : '✗ 失败' }}</strong>
@@ -154,6 +178,7 @@ async function test(): Promise<void> {
 
 <style scoped>
 .model-test-form { display: grid; gap: 1rem; }
+.model-test-hint { margin: 0; color: var(--el-text-color-secondary); font-size: .875rem; }
 .model-test-result { padding: .75rem; border-radius: .35rem; white-space: pre-wrap; }
 .model-test-result.success { color: var(--el-color-success); background: var(--el-color-success-light-9); }
 .model-test-result.error { color: var(--el-color-danger); background: var(--el-color-danger-light-9); }

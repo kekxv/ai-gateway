@@ -90,6 +90,7 @@ const editingRoute = ref<ModelRouteResponse | null>(null)
 const routeDrawerModelId = ref<number | null>(null)
 const testDialogOpen = ref(false)
 const testModelName = ref('')
+const testModelId = ref<number | null>(null)
 const modelSubmitting = ref(false)
 const routeSubmitting = ref(false)
 const providerModels = ref<ProviderModel[]>([])
@@ -364,6 +365,7 @@ function openEditModel(model: ModelResponse): void {
 function openModelTest(model: ModelResponse): void {
   if (!model.enabled || controlsLocked.value) return
   testModelName.value = model.canonical_name
+  testModelId.value = model.id
   testDialogOpen.value = true
 }
 
@@ -1061,6 +1063,7 @@ onBeforeUnmount(() => {
       v-if="auth.isAdmin"
       v-model="testDialogOpen"
       :model-name="testModelName"
+      :model-id="testModelId"
     />
   </div>
 </template>
