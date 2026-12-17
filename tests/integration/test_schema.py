@@ -66,6 +66,7 @@ def test_schema_contains_exact_tables_and_columns() -> None:
             "expires_at",
             "last_used_at",
             "created_at",
+            "archived_at",
         },
         "api_key_providers": {"api_key_id", "provider_id"},
         "api_key_models": {"api_key_id", "model_id"},
@@ -132,6 +133,7 @@ def test_schema_contains_exact_tables_and_columns() -> None:
             "routing_strategy",
             "created_at",
             "updated_at",
+            "archived_at",
         },
         "api_key_model_provider_scopes": {"api_key_id", "model_id", "provider_id"},
         "model_price_tiers": {

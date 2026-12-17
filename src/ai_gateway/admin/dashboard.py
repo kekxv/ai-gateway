@@ -109,7 +109,9 @@ async def get_dashboard_summary(
 
     users_total = await session.scalar(select(func.count(User.id)))
     active_api_keys = await session.scalar(
-        select(func.count(ApiKey.id)).where(ApiKey.is_active.is_(True))
+        select(func.count(ApiKey.id)).where(
+            ApiKey.is_active.is_(True), ApiKey.archived_at.is_(None)
+        )
     )
 
     provider_row = (
@@ -131,7 +133,7 @@ async def get_dashboard_summary(
                     func.sum(case((Model.enabled.is_(True), 1), else_=0)),
                     0,
                 ),
-            )
+            ).where(Model.archived_at.is_(None))
         )
     ).one()
     route_row = (
@@ -152,6 +154,9 @@ async def get_dashboard_summary(
                     0,
                 ),
             )
+            .select_from(ModelRoute)
+            .join(Model, Model.id == ModelRoute.model_id)
+            .where(Model.archived_at.is_(None))
         )
     ).one()
 

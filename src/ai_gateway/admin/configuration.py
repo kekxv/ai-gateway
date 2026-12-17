@@ -227,6 +227,7 @@ async def export_catalog_bundle(
                 selectinload(Model.price_tiers),
                 selectinload(Model.time_price_rules),
             )
+            .where(Model.archived_at.is_(None))
             .order_by(Model.canonical_name)
         )
     ).all()
