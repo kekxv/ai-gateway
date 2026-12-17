@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 import { ElButton, ElDialog, ElEmpty, ElIcon, ElInput, ElInputNumber, ElMessage, ElRadioButton, ElRadioGroup, ElTag } from 'element-plus'
 import { Plus, Search, Setting } from '@element-plus/icons-vue'
 import 'element-plus/theme-chalk/el-button.css'
@@ -23,6 +24,7 @@ import { multiplyDecimals } from '@/utils/decimal'
 import { isDeprecatedModelName, PROVIDER_MODEL_PRICE_PRESETS, PROVIDER_MODEL_PRICE_PRESET_CHECKED_AT, type ProviderModelPricePreset } from '@/data/provider-model-price-presets'
 
 const route = useRoute()
+const auth = useAuthStore()
 const providerId = computed(() => Number(route.params.providerId))
 const name = ref('供应商')
 const supplierMultiplier = ref('1')
@@ -491,7 +493,7 @@ onBeforeUnmount(() => { generation += 1; publicGeneration += 1; controller.abort
         <div class="dialog-footer"><ElButton :disabled="publicCreating !== null" @click="publicFormOpen = false">取消</ElButton><ElButton native-type="submit" type="primary" :loading="publicCreating !== null" data-test="save-public-model">创建并关联</ElButton></div>
       </form>
     </ElDialog>
-    <ModelTestDialog v-model="testDialogOpen" :model-name="testModelName" :model-id="testModelId" />
+    <ModelTestDialog v-model="testDialogOpen" :model-name="testModelName" :model-id="testModelId" :user-id="auth.user?.id ?? 0" />
   </div>
 </template>
 

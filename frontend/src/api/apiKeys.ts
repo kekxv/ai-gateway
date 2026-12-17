@@ -82,6 +82,40 @@ export async function createOwnApiKey(
   return data
 }
 
+const MODEL_TEST_KEY_STORAGE_PREFIX = 'gateway.model-test-key.'
+
+interface StoredModelTestKey {
+  id: number
+  key: string
+}
+
+export async function getOrCreateModelTestApiKey(
+  userId: number,
+  signal?: AbortSignal,
+): Promise<StoredModelTestKey> {
+  const storageKey = `${MODEL_TEST_KEY_STORAGE_PREFIX}${String(userId)}`
+  const stored = localStorage.getItem(storageKey)
+  if (stored !== null) {
+    try {
+      const parsed: unknown = JSON.parse(stored)
+      if (typeof parsed === 'object' && parsed !== null) {
+        const candidate = parsed as Record<string, unknown>
+        if (typeof candidate.id === 'number' && typeof candidate.key === 'string' && candidate.key !== '') {
+          return { id: candidate.id, key: candidate.key }
+        }
+      }
+    } catch {
+      // Discard malformed session data and make a fresh test key.
+    }
+    localStorage.removeItem(storageKey)
+  }
+
+  const created = await createOwnApiKey({ name: '模型测试' }, signal)
+  const result = { id: created.id, key: created.key }
+  localStorage.setItem(storageKey, JSON.stringify(result))
+  return result
+}
+
 export async function updateOwnApiKey(
   apiKeyId: number,
   payload: SelfApiKeyUpdate,

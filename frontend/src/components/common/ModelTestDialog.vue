@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ElButton, ElDialog, ElInput } from 'element-plus'
-import { createOwnApiKey, updateOwnApiKey } from '@/api/apiKeys'
+import { getOrCreateModelTestApiKey } from '@/api/apiKeys'
 import 'element-plus/theme-chalk/el-button.css'
 import 'element-plus/theme-chalk/el-dialog.css'
 import 'element-plus/theme-chalk/el-input.css'
@@ -10,6 +10,7 @@ const props = defineProps<{
   modelValue: boolean
   modelName: string
   modelId?: number | null
+  userId: number
   title?: string
 }>()
 
@@ -53,7 +54,7 @@ function errorMessage(value: unknown): string | undefined {
 async function test(): Promise<void> {
   const text = message.value.trim()
   if (!text) { result.value = { success: false, message: '请输入测试消息' }; return }
-  if (props.modelId == null) { result.value = { success: false, message: '该供应商模型尚未关联公共模型，无法通过网关测试' }; return }
+  if (props.modelId === null) { result.value = { success: false, message: '该供应商模型尚未关联公共模型，暂时无法通过网关测试' }; return }
 
   controller?.abort()
   controller = new AbortController()
@@ -61,22 +62,12 @@ async function test(): Promise<void> {
   loading.value = true
   result.value = null
   let output = ''
-  let temporaryKeyId: number | undefined
-  let temporaryKey = ''
   try {
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString()
-    const created = await createOwnApiKey({
-      name: `模型测试 ${props.modelName.slice(0, 220)}`,
-      scope: 'models',
-      model_ids: [props.modelId],
-      expires_at: expiresAt,
-    }, activeController.signal)
-    temporaryKeyId = created.id
-    temporaryKey = created.key
+    const testKey = await getOrCreateModelTestApiKey(props.userId, activeController.signal)
 
     const response = await fetch('/v1/responses', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${temporaryKey}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${testKey.key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: props.modelName,
         input: text,
@@ -131,17 +122,6 @@ async function test(): Promise<void> {
     if (error instanceof DOMException && error.name === 'AbortError') return
     result.value = { success: false, message: error instanceof Error ? error.message : '创建测试密钥或发送请求失败' }
   } finally {
-    if (temporaryKeyId !== undefined) {
-      try {
-        await updateOwnApiKey(temporaryKeyId, { is_active: false })
-      } catch {
-        const currentResult = result.value
-        result.value = {
-          success: currentResult?.success ?? false,
-          message: `${currentResult?.message ?? '请求已取消'}\n\n测试密钥未能自动禁用；密钥将在 10 分钟后自动过期。`,
-        }
-      }
-    }
     loading.value = false
     if (controller === activeController) controller = null
   }
@@ -161,7 +141,7 @@ async function test(): Promise<void> {
     @update:model-value="value => emit('update:modelValue', value)"
   >
     <div class="model-test-form">
-      <p class="model-test-hint">将使用当前登录账号创建一个仅限此模型的测试密钥。请求完成后密钥会自动禁用并保留，方便在请求日志中追踪；密钥将在 10 分钟后过期。</p>
+      <p class="model-test-hint">当前账号首次测试时会创建一个通用“模型测试”Key，之后重复使用。所有模型测试请求都会关联到这个 Key，可在接口密钥管理中停用。</p>
       <ElInput v-model="message" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="输入测试消息" data-test="model-test-message" />
       <div v-if="result" class="model-test-result" :class="result.success ? 'success' : 'error'" data-test="model-test-result">
         <strong>{{ result.success ? '✓ 成功' : '✗ 失败' }}</strong>

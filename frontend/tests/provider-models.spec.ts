@@ -1,4 +1,5 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { ElDialog } from 'element-plus'
@@ -48,7 +49,7 @@ async function open(): Promise<VueWrapper> {
   ] })
   await router.push('/providers/11/models')
   await router.isReady()
-  const wrapper = mount(ProviderModelsView, { global: { plugins: [router] }, attachTo: document.body })
+  const wrapper = mount(ProviderModelsView, { global: { plugins: [router, createPinia()] }, attachTo: document.body })
   await flushPromises()
   return wrapper
 }

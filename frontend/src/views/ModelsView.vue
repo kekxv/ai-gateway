@@ -1064,6 +1064,7 @@ onBeforeUnmount(() => {
       v-model="testDialogOpen"
       :model-name="testModelName"
       :model-id="testModelId"
+      :user-id="auth.user?.id ?? 0"
     />
   </div>
 </template>
