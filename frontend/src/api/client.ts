@@ -222,7 +222,6 @@ const apiErrorMessages: Readonly<Record<string, string>> = {
   model_route_conflict: '该模型和供应商的路由已存在',
   model_route_not_found: '模型路由不存在',
   provider_conflict: '供应商配置冲突',
-  provider_has_history: '供应商已有请求历史，不能直接删除',
   provider_not_found: '供应商不存在',
   provider_protocol_in_use: '供应商协议正在使用中',
   provider_protocol_mismatch: '供应商协议不匹配',

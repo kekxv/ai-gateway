@@ -1028,7 +1028,7 @@ async def assert_durable_results(
     )
     assert route_delete.status_code == 204
     assert model_delete.status_code == 204
-    assert provider_delete.status_code == 409
+    assert provider_delete.status_code == 204
 
     assert fake.openai_requests == []
 
@@ -1106,6 +1106,15 @@ async def cleanup_e2e_records(engine: AsyncEngine, suffix: str) -> None:
                 )
             )
         )
+        logged_provider_ids = list(
+            await session.scalars(
+                select(RequestLog.provider_id).where(
+                    RequestLog.user_id.in_(user_ids),
+                    RequestLog.provider_id.is_not(None),
+                )
+            )
+        )
+        provider_ids = list(set(provider_ids).union(logged_provider_ids))
         model_ids = list(
             await session.scalars(
                 select(Model.id).where(

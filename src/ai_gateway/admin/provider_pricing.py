@@ -246,7 +246,12 @@ async def sync_provider_model_prices(
     group_ratio = _selected_group_ratio(pricing.group_ratios, group)
     cost_multiplier = None if group_ratio is None else _quantize_multiplier(group_ratio)
     counts, pending = _plan_price_updates(context.targets, pricing.models)
-    provider = await session.get(Provider, provider_id)
+    provider = await session.scalar(
+        select(Provider).where(
+            Provider.id == provider_id,
+            Provider.archived_at.is_(None),
+        )
+    )
     if provider is None:
         raise PriceProviderNotFoundError(provider_id)
     multiplier_updated = (
@@ -524,7 +529,9 @@ async def _load_context(
     settings: Settings,
 ) -> _PriceSyncContext:
     provider = await session.scalar(
-        select(Provider).where(Provider.id == provider_id).options(selectinload(Provider.protocols))
+        select(Provider)
+        .where(Provider.id == provider_id, Provider.archived_at.is_(None))
+        .options(selectinload(Provider.protocols))
     )
     if provider is None:
         raise PriceProviderNotFoundError(provider_id)

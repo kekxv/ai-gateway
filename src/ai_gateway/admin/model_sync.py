@@ -193,7 +193,9 @@ async def discover_provider_models(
 ) -> dict[str, list[str]]:
     """Discover models through the preferred enabled provider protocol."""
     provider = await session.scalar(
-        select(Provider).where(Provider.id == provider_id).options(selectinload(Provider.protocols))
+        select(Provider)
+        .where(Provider.id == provider_id, Provider.archived_at.is_(None))
+        .options(selectinload(Provider.protocols))
     )
     if provider is None:
         raise SyncProviderNotFoundError(provider_id)
@@ -234,7 +236,9 @@ async def sync_provider_models(
     """
 
     provider = await session.scalar(
-        select(Provider).where(Provider.id == provider_id).options(selectinload(Provider.protocols))
+        select(Provider)
+        .where(Provider.id == provider_id, Provider.archived_at.is_(None))
+        .options(selectinload(Provider.protocols))
     )
     if provider is None:
         raise SyncProviderNotFoundError(provider_id)
@@ -367,7 +371,12 @@ async def _apply_discovered_models(
     clock: Clock,
     selected_models: list[str] | None = None,
 ) -> ModelSyncResult:
-    provider = await session.get(Provider, provider_id)
+    provider = await session.scalar(
+        select(Provider).where(
+            Provider.id == provider_id,
+            Provider.archived_at.is_(None),
+        )
+    )
     if provider is None:
         raise SyncProviderNotFoundError(provider_id)
 

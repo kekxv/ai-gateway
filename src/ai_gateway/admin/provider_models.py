@@ -29,14 +29,26 @@ AdminUser = Annotated[User, Depends(admin_user)]
 
 
 async def get_provider_model(session: AsyncSession, model_id: int) -> ProviderModel:
-    model = await session.get(ProviderModel, model_id)
+    model = await session.scalar(
+        select(ProviderModel)
+        .join(Provider, Provider.id == ProviderModel.provider_id)
+        .where(ProviderModel.id == model_id, Provider.archived_at.is_(None))
+    )
     if model is None:
         raise_auth_error(404, "provider_model_not_found", "Provider model not found")
     return model
 
 
 async def _provider(session: AsyncSession, provider_id: int) -> None:
-    if await session.get(Provider, provider_id) is None:
+    if (
+        await session.scalar(
+            select(Provider.id).where(
+                Provider.id == provider_id,
+                Provider.archived_at.is_(None),
+            )
+        )
+        is None
+    ):
         raise_auth_error(404, "provider_not_found", "Provider not found")
 
 

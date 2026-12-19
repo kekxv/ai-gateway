@@ -341,6 +341,7 @@ class ProviderBalanceDetectionResult(BaseModel):
 class ProviderResponse(BaseModel):
     id: int
     name: str
+    archived_at: UtcDatetime | None = None
     homepage_url: str | None = None
     has_credential: bool
     proxy: ProviderProxySummary = Field(

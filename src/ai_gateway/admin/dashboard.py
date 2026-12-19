@@ -122,7 +122,7 @@ async def get_dashboard_summary(
                     func.sum(case((Provider.enabled.is_(True), 1), else_=0)),
                     0,
                 ),
-            )
+            ).where(Provider.archived_at.is_(None))
         )
     ).one()
     model_row = (
@@ -156,7 +156,8 @@ async def get_dashboard_summary(
             )
             .select_from(ModelRoute)
             .join(Model, Model.id == ModelRoute.model_id)
-            .where(Model.archived_at.is_(None))
+            .join(Provider, Provider.id == ModelRoute.provider_id)
+            .where(Model.archived_at.is_(None), Provider.archived_at.is_(None))
         )
     ).one()
 

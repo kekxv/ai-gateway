@@ -70,6 +70,7 @@ class ModelSyncScheduler:
                     select(Provider).where(
                         Provider.enabled.is_(True),
                         Provider.auto_load_models.is_(True),
+                        Provider.archived_at.is_(None),
                     )
                 )
             )

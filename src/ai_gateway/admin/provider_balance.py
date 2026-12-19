@@ -239,7 +239,10 @@ async def sync_all_provider_balances(
     rows = (
         await session.execute(
             select(Provider.id, Provider.name, Provider.enabled, Provider.balance_query_type)
-            .where(Provider.balance_query_type.is_not(None))
+            .where(
+                Provider.balance_query_type.is_not(None),
+                Provider.archived_at.is_(None),
+            )
             .order_by(Provider.id)
         )
     ).all()
@@ -250,7 +253,12 @@ async def sync_all_provider_balances(
     ]
     skipped = (
         await session.scalar(
-            select(func.count()).select_from(Provider).where(Provider.balance_query_type.is_(None))
+            select(func.count())
+            .select_from(Provider)
+            .where(
+                Provider.balance_query_type.is_(None),
+                Provider.archived_at.is_(None),
+            )
         )
         or 0
     )
@@ -384,7 +392,9 @@ async def _load_balance_record(
     settings: Settings,
 ) -> _BalanceRecord:
     provider = await session.scalar(
-        select(Provider).where(Provider.id == provider_id).options(selectinload(Provider.protocols))
+        select(Provider)
+        .where(Provider.id == provider_id, Provider.archived_at.is_(None))
+        .options(selectinload(Provider.protocols))
     )
     if provider is None:
         raise BalanceProviderNotFoundError(provider_id)

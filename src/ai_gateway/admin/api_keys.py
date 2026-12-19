@@ -431,7 +431,12 @@ async def _validate_relation_ids(
     model_ids: set[int],
 ) -> None:
     existing_provider_ids = set(
-        await session.scalars(select(Provider.id).where(Provider.id.in_(provider_ids)))
+        await session.scalars(
+            select(Provider.id).where(
+                Provider.id.in_(provider_ids),
+                Provider.archived_at.is_(None),
+            )
+        )
     )
     existing_model_ids = set(
         await session.scalars(

@@ -24,7 +24,6 @@ import 'element-plus/theme-chalk/el-result.css'
 import 'element-plus/theme-chalk/el-skeleton.css'
 import 'element-plus/theme-chalk/el-skeleton-item.css'
 
-import { ApiError } from '@/api/client'
 import { exportCatalog, importCatalog } from '@/api/configuration'
 import {
   createProvider,
@@ -81,7 +80,6 @@ const catalogExporting = ref(false)
 const catalogImporting = ref(false)
 const catalogFileInput = ref<HTMLInputElement | null>(null)
 const providerOperations = ref(new Map<number, ProviderOperation>())
-const nonDeletableIds = ref(new Set<number>())
 const deletedIds = new Set<number>()
 const syncSession = shallowRef<ProviderSyncSession | null>(null)
 const balanceDetecting = ref(false)
@@ -618,12 +616,11 @@ async function confirmSyncModels(models: string[]): Promise<void> {
 }
 
 async function removeProvider(provider: ProviderResponse): Promise<void> {
-  if (nonDeletableIds.value.has(provider.id)) return
   if (!beginProviderOperation(provider.id, 'delete')) return
   const controller = operationController()
   try {
     await ElMessageBox.confirm(
-      `确定删除供应商“${provider.name}”吗？此操作无法撤销。`,
+      `确定删除供应商“${provider.name}”吗？有请求历史时会停用并归档，名称将替换为随机标识；没有历史时会永久删除。`,
       '删除供应商',
       { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' },
     )
@@ -645,17 +642,10 @@ async function removeProvider(provider: ProviderResponse): Promise<void> {
     stateRevision += 1
     deletedIds.add(provider.id)
     providers.value = providers.value.filter((item) => item.id !== provider.id)
-    notice.value = { type: 'success', text: `供应商“${provider.name}”已删除` }
+    notice.value = { type: 'success', text: `供应商“${provider.name}”已删除并从列表隐藏` }
   } catch (error: unknown) {
     if (!isCurrentProviderOperation(controller, provider.id, 'delete')) return
-    if (error instanceof ApiError && error.code === 'provider_has_history') {
-      const next = new Set(nonDeletableIds.value)
-      next.add(provider.id)
-      nonDeletableIds.value = next
-      notice.value = { type: 'warning', text: `${error.message}；请改为停用该供应商。` }
-    } else {
-      notice.value = { type: 'error', text: errorText(error, '供应商删除失败') }
-    }
+    notice.value = { type: 'error', text: errorText(error, '供应商删除失败') }
   } finally {
     operationControllers.delete(controller)
     if (isCurrentProviderOperation(controller, provider.id, 'delete')) {
@@ -812,7 +802,6 @@ onBeforeUnmount(() => {
               :data-test="`provider-card-${String(provider.id)}`"
               :provider="provider"
               :loading="providerOperations.has(provider.id)"
-              :non-deletable="nonDeletableIds.has(provider.id)"
               @edit="openEdit"
               @delete="removeProvider"
               @sync="openSyncDialog"
@@ -837,7 +826,6 @@ onBeforeUnmount(() => {
               :data-test="`provider-card-${String(provider.id)}`"
               :provider="provider"
               :loading="providerOperations.has(provider.id)"
-              :non-deletable="nonDeletableIds.has(provider.id)"
               @edit="openEdit"
               @delete="removeProvider"
               @sync="openSyncDialog"

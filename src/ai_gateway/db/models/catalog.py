@@ -97,6 +97,7 @@ class Provider(Base):
     last_balance_sync_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     balance_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     balance_error: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
 
     protocols: Mapped[list[ProviderProtocol]] = relationship(
         back_populates="provider",

@@ -77,6 +77,7 @@ class BalanceSyncScheduler:
                         Provider.enabled.is_(True),
                         Provider.balance_auto_sync.is_(True),
                         Provider.balance_query_type.is_not(None),
+                        Provider.archived_at.is_(None),
                     )
                 )
             )

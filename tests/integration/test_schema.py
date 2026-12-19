@@ -100,6 +100,7 @@ def test_schema_contains_exact_tables_and_columns() -> None:
             "last_balance_sync_at",
             "balance_updated_at",
             "balance_error",
+            "archived_at",
         },
         "provider_protocols": {
             "id",

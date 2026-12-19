@@ -429,6 +429,7 @@ export interface ProviderProtocolResponse {
 export interface ProviderResponse {
   id: number
   name: string
+  archived_at?: string | null
   homepage_url?: string | null
   has_credential: boolean
   proxy: ProviderProxySummary

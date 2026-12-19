@@ -216,7 +216,10 @@ async def export_catalog_bundle(
 ) -> CatalogBundle:
     providers = (
         await session.scalars(
-            select(Provider).options(selectinload(Provider.protocols)).order_by(Provider.name)
+            select(Provider)
+            .where(Provider.archived_at.is_(None))
+            .options(selectinload(Provider.protocols))
+            .order_by(Provider.name)
         )
     ).all()
     models = (
@@ -231,7 +234,18 @@ async def export_catalog_bundle(
             .order_by(Model.canonical_name)
         )
     ).all()
-    provider_models = list(await session.scalars(select(ProviderModel).order_by(ProviderModel.id)))
+    provider_ids = [provider.id for provider in providers]
+    provider_models = (
+        list(
+            await session.scalars(
+                select(ProviderModel)
+                .where(ProviderModel.provider_id.in_(provider_ids))
+                .order_by(ProviderModel.id)
+            )
+        )
+        if provider_ids
+        else []
+    )
     exported_providers = [
         _catalog_provider(provider, settings, include_secrets) for provider in providers
     ]
@@ -317,7 +331,7 @@ async def _validate_import_bundle(session: AsyncSession, bundle: CatalogBundle) 
             await session.scalars(
                 select(Provider)
                 .options(selectinload(Provider.protocols))
-                .where(Provider.name.in_(route_provider_names))
+                .where(Provider.name.in_(route_provider_names), Provider.archived_at.is_(None))
             )
         ).all()
         if provider.protocols
@@ -375,7 +389,10 @@ async def _merge_catalog_bundle(
             await session.scalars(
                 select(Provider)
                 .options(selectinload(Provider.protocols))
-                .where(Provider.name.in_([item.name for item in bundle.providers]))
+                .where(
+                    Provider.name.in_([item.name for item in bundle.providers]),
+                    Provider.archived_at.is_(None),
+                )
             )
         ).all()
     }
@@ -455,7 +472,10 @@ async def _merge_catalog_bundle(
                 provider.name: provider
                 for provider in (
                     await session.scalars(
-                        select(Provider).where(Provider.name.in_(missing_provider_names))
+                        select(Provider).where(
+                            Provider.name.in_(missing_provider_names),
+                            Provider.archived_at.is_(None),
+                        )
                     )
                 ).all()
             }
@@ -805,6 +825,7 @@ def _catalog_model(model: Model) -> CatalogModel:
                 model.routes,
                 key=lambda item: (item.provider.name, item.upstream_model),
             )
+            if route.provider.archived_at is None
         ],
         price_tiers=[
             ModelPriceTierInput(

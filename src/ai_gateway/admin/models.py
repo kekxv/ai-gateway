@@ -137,6 +137,7 @@ async def list_available_models(session: Session, _: CurrentUser) -> list[UserMo
                 ModelRoute.enabled.is_(True),
                 ModelRoute.weight > 0,
                 Provider.enabled.is_(True),
+                Provider.archived_at.is_(None),
                 ProviderProtocol.enabled.is_(True),
             )
             .distinct()
@@ -305,7 +306,13 @@ async def list_model_routes(
     model_id: int | None = None,
     provider_id: int | None = None,
 ) -> list[ModelRouteResponse]:
-    query = select(ModelRoute).order_by(ModelRoute.id)
+    query = (
+        select(ModelRoute)
+        .join(Model, Model.id == ModelRoute.model_id)
+        .join(Provider, Provider.id == ModelRoute.provider_id)
+        .where(Model.archived_at.is_(None), Provider.archived_at.is_(None))
+        .order_by(ModelRoute.id)
+    )
     if model_id is not None:
         query = query.where(ModelRoute.model_id == model_id)
     if provider_id is not None:
@@ -413,7 +420,16 @@ async def _get_model(session: AsyncSession, model_id: int) -> Model:
 
 
 async def _get_route(session: AsyncSession, route_id: int) -> ModelRoute:
-    route = await session.get(ModelRoute, route_id)
+    route = await session.scalar(
+        select(ModelRoute)
+        .join(Model, Model.id == ModelRoute.model_id)
+        .join(Provider, Provider.id == ModelRoute.provider_id)
+        .where(
+            ModelRoute.id == route_id,
+            Model.archived_at.is_(None),
+            Provider.archived_at.is_(None),
+        )
+    )
     if route is None:
         raise_auth_error(
             status.HTTP_404_NOT_FOUND,
@@ -452,7 +468,12 @@ async def _validate_route_relations(
     model = await session.scalar(
         select(Model).where(Model.id == model_id, Model.archived_at.is_(None))
     )
-    provider = await session.get(Provider, provider_id)
+    provider = await session.scalar(
+        select(Provider).where(
+            Provider.id == provider_id,
+            Provider.archived_at.is_(None),
+        )
+    )
     protocol_id = await session.scalar(
         select(ProviderProtocol.id).where(ProviderProtocol.provider_id == provider_id).limit(1)
     )
@@ -702,7 +723,15 @@ async def _route_target(
         return target.provider_id, target.upstream_name, target.id
     if provider_id is None or upstream_model is None:
         raise_auth_error(422, "provider_model_required", "Choose a provider model")
-    if await session.get(Provider, provider_id) is None:
+    if (
+        await session.scalar(
+            select(Provider.id).where(
+                Provider.id == provider_id,
+                Provider.archived_at.is_(None),
+            )
+        )
+        is None
+    ):
         raise_auth_error(404, "provider_not_found", "Provider not found")
     target = await ensure_provider_model(session, provider_id, upstream_model)
     return provider_id, upstream_model, target.id

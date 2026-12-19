@@ -69,6 +69,12 @@ async def test_admin_exports_deterministic_redacted_catalog_bundle(
             base_url="https://provider-z.example",
         )
     ]
+    archived_provider = Provider(
+        name="archived-provider",
+        credential_encrypted=encrypt_secret("{}", settings=admin_settings),
+        enabled=False,
+        archived_at=datetime.now(),
+    )
     model_a = Model(
         canonical_name="model-a",
         display_name="Model A",
@@ -91,7 +97,21 @@ async def test_admin_exports_deterministic_redacted_catalog_bundle(
         peak_input_price_per_million=Decimal("0.25"),
         off_peak_input_price_per_million=Decimal("0.15"),
     )
-    session.add_all([provider_z, provider_a, model_z, model_a, internal_model])
+    archived_internal_model = ProviderModel(
+        provider=archived_provider,
+        upstream_name="archived-native",
+    )
+    session.add_all(
+        [
+            provider_z,
+            provider_a,
+            archived_provider,
+            model_z,
+            model_a,
+            internal_model,
+            archived_internal_model,
+        ]
+    )
     await session.flush()
     session.add(
         ModelRoute(
@@ -99,6 +119,15 @@ async def test_admin_exports_deterministic_redacted_catalog_bundle(
             provider_id=provider_a.id,
             upstream_model="upstream-model-a",
             weight=321,
+            enabled=False,
+        )
+    )
+    session.add(
+        ModelRoute(
+            model_id=model_a.id,
+            provider_id=archived_provider.id,
+            provider_model_id=archived_internal_model.id,
+            upstream_model="archived-upstream",
             enabled=False,
         )
     )

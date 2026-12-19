@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Annotated, NoReturn
+from uuid import uuid4
 
 import orjson
 from fastapi import APIRouter, Depends, Response, status
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -115,7 +117,10 @@ async def list_providers(
 ) -> list[ProviderResponse]:
     providers = (
         await session.scalars(
-            select(Provider).options(selectinload(Provider.protocols)).order_by(Provider.id)
+            select(Provider)
+            .where(Provider.archived_at.is_(None))
+            .options(selectinload(Provider.protocols))
+            .order_by(Provider.id)
         )
     ).all()
     return [_provider_response(provider, settings) for provider in providers]
@@ -227,7 +232,7 @@ async def update_provider(
 
 @router.delete("/{provider_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_provider(provider_id: int, session: Session, _: AdminUser) -> Response:
-    await _get_provider(session, provider_id)
+    provider = await _get_provider(session, provider_id)
     route_ids = list(
         await session.scalars(select(ModelRoute.id).where(ModelRoute.provider_id == provider_id))
     )
@@ -236,11 +241,21 @@ async def delete_provider(provider_id: int, session: Session, _: AdminUser) -> R
         history_filter = or_(history_filter, RequestLog.model_route_id.in_(route_ids))
     history_id = await session.scalar(select(RequestLog.id).where(history_filter).limit(1))
     if history_id is not None:
-        raise_auth_error(
-            status.HTTP_409_CONFLICT,
-            "provider_has_history",
-            "Providers with request history must be disabled instead of deleted",
+        provider.enabled = False
+        provider.archived_at = datetime.now(UTC).replace(tzinfo=None)
+        provider.name = f"archived-provider-{provider.id}-{uuid4().hex}"
+        await session.execute(
+            update(ModelRoute)
+            .where(ModelRoute.provider_id == provider_id)
+            .values(enabled=False, manually_disabled=True)
         )
+        await session.execute(
+            update(ProviderProtocol)
+            .where(ProviderProtocol.provider_id == provider_id)
+            .values(enabled=False)
+        )
+        await session.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
     await session.execute(delete(ApiKeyProvider).where(ApiKeyProvider.provider_id == provider_id))
     await session.execute(delete(ModelRoute).where(ModelRoute.provider_id == provider_id))
     await session.execute(
@@ -254,7 +269,9 @@ async def delete_provider(provider_id: int, session: Session, _: AdminUser) -> R
 
 async def _get_provider(session: AsyncSession, provider_id: int) -> Provider:
     provider = await session.scalar(
-        select(Provider).where(Provider.id == provider_id).options(selectinload(Provider.protocols))
+        select(Provider)
+        .where(Provider.id == provider_id, Provider.archived_at.is_(None))
+        .options(selectinload(Provider.protocols))
     )
     if provider is None:
         raise_auth_error(
@@ -446,6 +463,7 @@ def _provider_response(provider: Provider, settings: Settings) -> ProviderRespon
     return ProviderResponse(
         id=provider.id,
         name=provider.name,
+        archived_at=provider.archived_at,
         homepage_url=provider.homepage_url,
         has_credential=orjson.loads(
             decrypt_secret(provider.credential_encrypted, settings=settings)

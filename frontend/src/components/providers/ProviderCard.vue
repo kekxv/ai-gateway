@@ -9,7 +9,6 @@ import { formatBalanceAmount } from '@/utils/format'
 const props = defineProps<{
   provider: ProviderResponse
   loading?: boolean
-  nonDeletable?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -168,8 +167,7 @@ function formatMultiplier(value: number | string): string {
         size="small"
         type="danger"
         :data-test="`delete-provider-${String(provider.id)}`"
-        :disabled="loading || nonDeletable"
-        :title="nonDeletable ? '该供应商已有请求历史，请改为停用' : undefined"
+        :disabled="loading"
         @click="emit('delete', provider)"
       >
         <ElIcon><Delete /></ElIcon>

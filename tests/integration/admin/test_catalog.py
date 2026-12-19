@@ -755,7 +755,7 @@ async def test_model_cache_prices_round_trip_and_update(admin_client: AsyncClien
     assert updated.json()["cache_write_price_per_million"] == "0.20000000"
 
 
-async def test_route_deletion_detaches_history_while_provider_and_model_still_conflict(
+async def test_route_deletion_detaches_history_and_archives_provider_and_model(
     admin_client: AsyncClient,
     admin_user_record: User,
     session: AsyncSession,
@@ -785,15 +785,26 @@ async def test_route_deletion_detaches_history_while_provider_and_model_still_co
     session.add(request_log)
     await session.flush()
 
+    route_delete = await admin_client.delete(f"/admin/model-routes/{route.json()['id']}")
     provider_delete = await admin_client.delete(f"/admin/providers/{provider['id']}")
     model_delete = await admin_client.delete(f"/admin/models/{model['id']}")
-    route_delete = await admin_client.delete(f"/admin/model-routes/{route.json()['id']}")
 
-    assert provider_delete.status_code == 409
-    assert model_delete.status_code == 204
     assert route_delete.status_code == 204
+    assert provider_delete.status_code == 204
+    assert model_delete.status_code == 204
     await session.refresh(request_log)
     assert request_log.model_route_id is None
+    assert request_log.provider_id == provider["id"]
+    archived_provider = await session.get(Provider, int(provider["id"]))
+    assert archived_provider is not None
+    assert archived_provider.archived_at is not None
+    assert archived_provider.enabled is False
+    assert archived_provider.name.startswith(f"archived-provider-{provider['id']}-")
+    assert (await admin_client.get(f"/admin/providers/{provider['id']}")).status_code == 404
+    listed_providers = (await admin_client.get("/admin/providers")).json()
+    assert all(item["id"] != provider["id"] for item in listed_providers)
+    replacement_provider = await _create_provider(admin_client, name=str(provider["name"]))
+    assert replacement_provider["name"] == provider["name"]
     archived_model = await session.get(Model, int(model["id"]))
     assert archived_model is not None
     assert archived_model.archived_at is not None
@@ -802,6 +813,51 @@ async def test_route_deletion_detaches_history_while_provider_and_model_still_co
     assert await session.get(ModelRoute, route.json()["id"]) is None
     replacement = await _create_model(admin_client)
     assert replacement["canonical_name"] == model["canonical_name"]
+
+
+async def test_provider_archive_disables_and_hides_routes(
+    admin_client: AsyncClient,
+    admin_user_record: User,
+    session: AsyncSession,
+) -> None:
+    provider = await _create_provider(admin_client)
+    model = await _create_model(admin_client)
+    route = await admin_client.post(
+        "/admin/model-routes",
+        json={
+            "model_id": model["id"],
+            "provider_id": provider["id"],
+            "upstream_model": "provider-archive-route",
+        },
+    )
+    assert route.status_code == 201, route.text
+    session.add(
+        RequestLog(
+            id=str(uuid4()),
+            user_id=admin_user_record.id,
+            provider_id=int(provider["id"]),
+            model_id=int(model["id"]),
+            model_route_id=route.json()["id"],
+            inbound_protocol=Protocol.OPENAI,
+            transport="http",
+        )
+    )
+    await session.flush()
+
+    deleted = await admin_client.delete(f"/admin/providers/{provider['id']}")
+
+    assert deleted.status_code == 204
+    archived_route = await session.get(ModelRoute, int(route.json()["id"]))
+    assert archived_route is not None
+    assert archived_route.enabled is False
+    assert archived_route.manually_disabled is True
+    assert (
+        await admin_client.get(
+            "/admin/model-routes",
+            params={"provider_id": provider["id"]},
+        )
+    ).json() == []
+    assert (await admin_client.get(f"/admin/model-routes/{route.json()['id']}")).status_code == 404
 
 
 async def test_catalog_records_without_history_can_be_deleted(

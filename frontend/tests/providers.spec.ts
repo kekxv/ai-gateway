@@ -811,34 +811,16 @@ describe('供应商与协议管理', () => {
     wrapper.unmount()
   })
 
-  it('供应商已有历史记录时保留列表项并引导改为停用', async () => {
+  it('删除有历史的供应商后将其从列表隐藏', async () => {
     let deleteRequests = 0
     vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue({
       value: '',
       action: 'confirm',
     } as MessageBoxData)
     server.use(
-      http.post('/admin/providers/1/sync-models', () =>
-        HttpResponse.json({
-          provider_id: 1,
-          discovered_models: 1,
-          created_models: 0,
-          created_routes: 0,
-          updated_routes: 0,
-          disabled_routes: 0,
-        }),
-      ),
       http.delete('/admin/providers/1', () => {
         deleteRequests += 1
-        return HttpResponse.json(
-          {
-            detail: {
-              code: 'provider_has_history',
-              message: 'Providers with request history must be disabled instead of deleted',
-            },
-          },
-          { status: 409 },
-        )
+        return new HttpResponse(null, { status: 204 })
       }),
     )
     const wrapper = await mountProviders()
@@ -846,17 +828,8 @@ describe('供应商与协议管理', () => {
     await wrapper.get('[data-test="delete-provider-1"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.text()).toContain('OpenAI 主线路')
-    expect(wrapper.get('[data-test="provider-notice"]').text()).toContain('请求历史')
-    expect(wrapper.get('[data-test="provider-notice"]').text()).toContain('停用')
-    expect(wrapper.get('[data-test="delete-provider-1"]').attributes('disabled')).toBeDefined()
-
-    await wrapper.get('[data-test="sync-provider-1"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.get('[data-test="delete-provider-1"]').attributes('disabled')).toBeDefined()
-
-    await wrapper.get('[data-test="delete-provider-1"]').trigger('click')
-    await flushPromises()
+    expect(wrapper.find('[data-test="provider-card-1"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="provider-notice"]').text()).toContain('已删除并从列表隐藏')
     expect(deleteRequests).toBe(1)
     wrapper.unmount()
   })

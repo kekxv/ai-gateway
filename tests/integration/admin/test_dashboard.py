@@ -103,6 +103,12 @@ async def seeded_dashboard_data(
     providers = [
         Provider(name="dashboard-enabled", credential_encrypted=b"one", enabled=True),
         Provider(name="dashboard-disabled", credential_encrypted=b"two", enabled=False),
+        Provider(
+            name="dashboard-archived",
+            credential_encrypted=b"three",
+            enabled=False,
+            archived_at=FIXED_NOW,
+        ),
     ]
     models = [
         Model(canonical_name="dashboard-model-a", display_name="Dashboard A", enabled=True),
